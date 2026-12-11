@@ -1,6 +1,7 @@
 # Ready-made rules. The actions base URL is https://<shop>/emporiqa/api/;
 # Emporiqa appends the catalog suffixes actions/order-status,
-# actions/customer-prices, actions/customer-info and actions/verify.
+# actions/customer-prices, actions/customer-info, actions/orders-by-email and
+# actions/verify.
 emporiqa_action_order_status:
     path: /emporiqa/api/actions/order-status
     controller: Emporiqa\SyliusPlugin\Controller\ActionController::orderStatus
@@ -14,6 +15,11 @@ emporiqa_action_customer_prices:
 emporiqa_action_customer_info:
     path: /emporiqa/api/actions/customer-info
     controller: Emporiqa\SyliusPlugin\Controller\ActionController::customerInfo
+    methods: [POST]
+
+emporiqa_action_orders_by_email:
+    path: /emporiqa/api/actions/orders-by-email
+    controller: Emporiqa\SyliusPlugin\Controller\ActionController::ordersByEmail
     methods: [POST]
 
 emporiqa_action_verify:

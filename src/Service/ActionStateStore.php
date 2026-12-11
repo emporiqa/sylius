@@ -43,7 +43,12 @@ class ActionStateStore
 
     public const INFO_RATE_PER_STORE = 600;
 
-    private const STORE_BUCKETS = ['store', 'customer_prices:store', 'customer_info:store'];
+    /** orders_by_email: per email address and per store, per window, apart from order_status. */
+    public const ADDRESS_RATE_PER_EMAIL = 10;
+
+    public const ADDRESS_RATE_PER_STORE = 300;
+
+    private const STORE_BUCKETS = ['store', 'customer_prices:store', 'customer_info:store', 'orders_by_email:store'];
 
     public function __construct(
         private CacheItemPoolInterface $cache,
@@ -121,6 +126,22 @@ class ActionStateStore
             'customer_info:store' => self::INFO_RATE_PER_STORE,
             'customer_info:customer:' . $customerId => self::INFO_RATE_PER_CUSTOMER,
         ], $now);
+    }
+
+    /**
+     * orders_by_email: count this call against its email (case aside) and the store.
+     *
+     * @return array{scope: string, retry_after: int}|null
+     */
+    public function ordersByEmailLimitHit(string $email, ?int $now = null): ?array
+    {
+        $buckets = ['orders_by_email:store' => self::ADDRESS_RATE_PER_STORE];
+        $email = mb_strtolower(trim($email));
+        if ($email !== '') {
+            $buckets['orders_by_email:email:' . $email] = self::ADDRESS_RATE_PER_EMAIL;
+        }
+
+        return $this->count($buckets, $now);
     }
 
     /**

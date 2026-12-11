@@ -53,6 +53,10 @@ services:
             $customers: '@sylius.repository.customer'
             $orders: '@sylius.repository.order'
 
+    Emporiqa\SyliusPlugin\Service\OrdersByEmail:
+        arguments:
+            $orders: '@sylius.repository.order'
+
     Emporiqa\SyliusPlugin\Service\ProductFormatter:
         arguments:
             $enabledLanguages: '%emporiqa.enabled_languages%'

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Emporiqa\SyliusPlugin\Controller;
 
+use Emporiqa\SyliusPlugin\EmporiqaPlugin;
 use Emporiqa\SyliusPlugin\Service\ActionStateStore;
 use Emporiqa\SyliusPlugin\Service\CustomerInfo;
 use Emporiqa\SyliusPlugin\Service\CustomerPrices;
+use Emporiqa\SyliusPlugin\Service\OrdersByEmail;
 use Emporiqa\SyliusPlugin\Service\OrderStatusLookup;
 use Emporiqa\SyliusPlugin\Service\SignatureHelper;
 use Psr\Log\LoggerInterface;
@@ -21,12 +23,16 @@ use Symfony\Component\HttpFoundation\Response;
  *   actions/customer-prices  what a signed-in customer pays, read-only
  *   actions/customer-info    who the signed-in customer is and their newest
  *                            orders, read-only
+ *   actions/orders-by-email  the newest orders placed with one email address,
+ *                            for the store's team, read-only
  *   actions/verify           the endpoint challenge that proves this shop
  *                            holds the store's secret
  *
  * Refusals before the signature is known to be good (401, 503) are unsigned:
  * nothing proves the caller, so there is nothing to sign for. So is a 400
- * without a request_id, since the response signature covers it.
+ * without a request_id, since the response signature covers it. Every
+ * signed answer names the plugin version (X-Emporiqa-Plugin-Version), so
+ * Emporiqa knows which actions this shop answers; unsigned ones never do.
  */
 class ActionController
 {
@@ -40,6 +46,7 @@ class ActionController
         private ?LoggerInterface $logger = null,
         private ?CustomerPrices $customerPrices = null,
         private ?CustomerInfo $customerInfo = null,
+        private ?OrdersByEmail $ordersByEmail = null,
     ) {}
 
     public function verify(Request $request): Response
@@ -60,6 +67,11 @@ class ActionController
     public function customerInfo(Request $request): Response
     {
         return $this->handle($request, 'customer_info');
+    }
+
+    public function ordersByEmail(Request $request): Response
+    {
+        return $this->handle($request, 'orders_by_email');
     }
 
     private function handle(Request $request, string $key): Response
@@ -88,7 +100,8 @@ class ActionController
 
         if ($payload['rule'] !== $key ||
             ($key === 'customer_prices' && $this->customerPrices === null) ||
-            ($key === 'customer_info' && $this->customerInfo === null)
+            ($key === 'customer_info' && $this->customerInfo === null) ||
+            ($key === 'orders_by_email' && $this->ordersByEmail === null)
         ) {
             return $this->respond(404, ['status' => 'error', 'message_code' => 'disabled'], $requestId);
         }
@@ -113,6 +126,7 @@ class ActionController
                     OrderStatusLookup::field($payload, 'email'),
                 ),
                 'customer_info' => $this->state->customerInfoLimitHit(CustomerPrices::customerId($payload)),
+                'orders_by_email' => $this->state->ordersByEmailLimitHit(OrdersByEmail::email($payload)),
                 default => $this->state->customerPriceLimitHit(CustomerPrices::customerId($payload)),
             };
             if ($limited !== null) {
@@ -127,13 +141,19 @@ class ActionController
             $answer = match ($key) {
                 'order_status' => $this->orderStatus->handle($payload),
                 'customer_info' => $this->customerInfo->handle($payload),
+                'orders_by_email' => $this->ordersByEmail->handle($payload),
                 default => $this->customerPrices->handle($payload),
             };
             $encoded = (string) json_encode($answer, self::JSON_FLAGS);
             $this->state->remember($replayKey, 200, $encoded);
         } catch (\Throwable $e) {
-            // The class only: a database error's message can quote the email or order number.
-            $this->logger?->error('Emporiqa ' . $payload['rule'] . ' failed', ['exception_class' => $e::class]);
+            // Never the message: a database error's message can quote the email or order number.
+            $this->logger?->error('Emporiqa ' . $payload['rule'] . ' failed', [
+                'exception_class' => $e::class,
+                'exception_code' => $e->getCode(),
+                'exception_file' => $e->getFile(),
+                'exception_line' => $e->getLine(),
+            ]);
 
             return $this->respond(500, ['status' => 'error', 'message_code' => 'internal'], $requestId);
         }
@@ -173,6 +193,7 @@ class ActionController
         if ($requestId !== null) {
             $key = SignatureHelper::deriveKey($this->webhookSecret, SignatureHelper::LABEL_RESPONSE, $this->storeId);
             $headers['X-Emporiqa-Response-Signature'] = SignatureHelper::buildHeader($key, $requestId . '.' . $body);
+            $headers['X-Emporiqa-Plugin-Version'] = 'sylius/' . EmporiqaPlugin::VERSION;
         }
 
         return new Response($body, $httpCode, $headers);

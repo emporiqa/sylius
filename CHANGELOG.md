@@ -4,6 +4,58 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v1.13.0] - 2026-12-11
+
+### In short
+- Your team in Emporiqa can see the orders a customer placed with their
+  email address next to that customer's email, without asking for an
+  order number, once an owner switches on order lookups by email address
+  in Emporiqa.
+- Every signed answer to Emporiqa names the plugin version, so your
+  Emporiqa dashboard knows which features this shop supports without
+  waiting for a sync.
+
+### Added
+- **`orders_by_email` action**, `POST /emporiqa/api/actions/orders-by-email`,
+  signed, replayed and answered like customer info. Given a customer's
+  email address, it answers up to 10 orders placed with it, newest first
+  and at most two years back: order number, date, status (the Order status
+  codes), total and currency. These are exactly the orders Order status
+  opens with that email: the email of the order's customer, equal case
+  aside (never a partial match; `%` and `_` in an address are plain
+  characters), guest and account orders alike, never a cart, and only in
+  the channels the plugin syncs. Nothing else is sent: no name, address,
+  id or the email itself. The lookup reads the customer by Sylius' unique
+  `email_canonical` index, then that customer's orders, at most 20 rows.
+  Limited to 10 lookups per email address and 300 per store per 10
+  minutes, counted apart from Order status (README, "Orders by email").
+- **`X-Emporiqa-Plugin-Version`** on every signed answer to Emporiqa's
+  calls (`verify`, rate-limit refusals and repeated answers included), as
+  on sync webhooks. Unsigned refusals (a wrong or expired signature, no
+  secret configured) carry no version.
+
+### Changed
+- A failed action logs the error's class, code, file and line, never its
+  message, which can quote an email or an order number.
+- `CustomerInfo::orderSummary()` is public and static, and
+  `OrderStatusLookup::emailMatches()` is new: the order shape and the
+  email check orders by email shares with customer info and Order status.
+- `ActionController` takes the `OrdersByEmail` service as an optional
+  last constructor argument; without it the endpoint answers 404
+  `disabled`.
+- README: the product tour link, your team's inbox in the Emporiqa
+  dashboard, and a link to the pricing page in place of the listed rates
+  (unreleased 1.12.1, folded into this version).
+
+### Upgrade notes
+- `composer update emporiqa/sylius-plugin`, then `bin/console cache:clear`.
+  There is no migration. The new route is under the bundle's routes
+  (`config/routes.yaml`), so a shop that imports them has it; a firewall
+  or proxy that lets only certain `/emporiqa/api/actions/` paths through
+  must let `actions/orders-by-email` through too.
+- Emporiqa calls `orders_by_email` only from a plugin that reports 1.13.0
+  or later, and only for stores whose owner switched it on.
+
 ## [v1.12.0] - 2026-11-09
 
 ### In short

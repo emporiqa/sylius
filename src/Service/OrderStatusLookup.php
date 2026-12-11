@@ -153,9 +153,20 @@ class OrderStatusLookup
                 && (int) $customer->getId() === $customerId
                 && !self::placedAsGuest($order);
         }
-        $orderEmail = (string) $customer->getEmail();
 
-        return $orderEmail !== '' && mb_strtolower($orderEmail) === mb_strtolower($email);
+        return self::emailMatches($order, $email);
+    }
+
+    /**
+     * Whether the order's customer email is this email, case aside: the
+     * check that opens an order by email, shared with orders_by_email so
+     * it lists only what Order status opens.
+     */
+    public static function emailMatches(OrderInterface $order, string $email): bool
+    {
+        $orderEmail = (string) $order->getCustomer()?->getEmail();
+
+        return $orderEmail !== '' && $email !== '' && mb_strtolower($orderEmail) === mb_strtolower($email);
     }
 
     /**

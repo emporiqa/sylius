@@ -13,7 +13,7 @@ The chat reads your synced catalog and pages: a shopper describes what they need
 
 Emporiqa also drafts replies to your shop's customer emails: connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) in your Emporiqa dashboard and it drafts each reply from your catalog and pages, in the customer's language. Order details in drafts, and automatic replies, work on Gmail, Google Workspace and Microsoft (Outlook.com and Microsoft 365). Automatic replies are off until you switch them on. They cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Every other reply is a draft your team checks and sends from your own address. Emporiqa never refunds, cancels or changes an order. Nothing to set up in Sylius.
 
-The same AI shop assistant answers customers on your shop's WhatsApp and Telegram: connect your own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider) and your Telegram bot in your Emporiqa dashboard, and it answers from your catalog and pages, with product cards and reply buttons. Your team takes over any of those conversations in the same dashboard. Nothing to set up in Sylius for it either ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/?utm_source=sylius&utm_medium=readme), [all messaging apps](https://emporiqa.com/messaging-apps/?utm_source=sylius&utm_medium=readme)).
+The same AI shop assistant answers customers on your shop's WhatsApp, Telegram, Messenger and Instagram: connect your own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider), your Telegram bot, and your Facebook Page with its linked Instagram professional account in your Emporiqa dashboard, and it answers from your catalog and pages, with product cards and reply buttons. Your team takes over any of those conversations in the same dashboard. Nothing to set up in Sylius for it either ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/?utm_source=sylius&utm_medium=readme), [all messaging apps](https://emporiqa.com/messaging-apps/?utm_source=sylius&utm_medium=readme)).
 
 Try it yourself on the [live demo store](https://demo.emporiqa.com), or watch the [product tour](https://emporiqa.com/tour/?utm_source=sylius&utm_medium=readme) with chapters: a shopper's question, the comparison, the cart, order status, and your team taking over.
 
@@ -36,6 +36,7 @@ Everything beyond this page lives in the full developer documentation at [empori
 - **Other ready-made rules**: under Settings > Rules in Emporiqa, returns, cancellations, order changes, quotes and invoice requests go to your team by email
 - **Team inbox**: your team answers chats and customer emails in the Emporiqa dashboard, with unlimited team members and no seat fees. Anyone can take over a chat, transfer it, reply with saved replies and hand it back to the AI with a note only the team sees. Labels show why a shopper asked for a person, Mine lists the chats you hold, and New reply marks the ones where the shopper wrote back. If nobody picks up a live request within a few minutes (you choose how many, or switch it off), the chat tells the shopper and answers again, and the request waits for your team's follow-up.
 - **Customer info**: the plugin tells Emporiqa a signed-in shopper's name, email and newest orders (`actions/customer-info`). Emporiqa uses it to answer "where is my order?" with their newest order when they give no number, and to fill in their email in your rules
+- **Orders by email**: when an owner switches on order lookups by email address in Emporiqa, your team sees the orders a customer placed with their email address next to that customer's email (`actions/orders-by-email`), without asking for an order number
 - **Order Completion**: Webhook notification when checkout completes (supports both Sylius 1.x and 2.x)
 - **Chat Widget**: Cache-safe embeddable chat widget with currency/channel awareness and no inline script (a `script-src` without `'unsafe-inline'` allows it); a signed-in shopper's token comes from an uncached endpoint, never from the page
 - **Put the chat on your pages**: a question link, a chat link or a chat page in your page content or product template opens the chat (see [Put the chat on your pages](#put-the-chat-on-your-pages))
@@ -310,6 +311,20 @@ final class LoyaltyCustomerInfoListener
 
 Customer info is limited to 30 calls per customer and 600 per store per
 10 minutes.
+
+### Orders by email
+
+The same address answers `actions/orders-by-email`, for your team in
+Emporiqa only, once an owner switches on order lookups by email address
+there: given a customer's email address, up to 10 orders placed with it in
+the last two years, newest first: number, date, status, total and
+currency. These are exactly the orders Order status opens with that email:
+the email of the order's customer, equal case aside (never a partial
+match, and `%` or `_` in an address are plain characters), guest and
+account orders alike, never a cart, and only in the channels the plugin
+syncs. Nothing else is sent: no names, addresses, ids or the email itself.
+There is nothing to set up. It is limited to 10 lookups per email address
+and 300 per store per 10 minutes, counted apart from Order status.
 
 The rate limits of these endpoints are counted in `cache.app`. If your shop
 runs on more than one web server, that pool must be shared (Redis or

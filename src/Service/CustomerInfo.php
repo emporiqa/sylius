@@ -111,7 +111,7 @@ class CustomerInfo
             }
 
             try {
-                $orders[] = $this->orderSummary($order);
+                $orders[] = self::orderSummary($order);
             } catch (\Throwable $e) {
                 // The class only: a message can quote the customer's data.
                 $this->logger?->warning('Emporiqa customer_info left out an order', ['exception_class' => $e::class]);
@@ -148,7 +148,11 @@ class CustomerInfo
             ->getResult();
     }
 
-    private function orderSummary(OrderInterface $order): array
+    /**
+     * One order as customer_info and orders_by_email list it: number, date,
+     * status, total and currency, never a name, address or id.
+     */
+    public static function orderSummary(OrderInterface $order): array
     {
         $currency = strtoupper(self::text($order->getCurrencyCode()));
 
