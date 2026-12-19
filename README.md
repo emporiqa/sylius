@@ -1,11 +1,11 @@
-# Emporiqa: AI Chatbot for Sylius
+# Emporiqa: AI Chatbot and Help Desk for Sylius
 
 [![Packagist Version](https://img.shields.io/packagist/v/emporiqa/sylius-plugin.svg)](https://packagist.org/packages/emporiqa/sylius-plugin)
 [![Packagist Downloads](https://img.shields.io/packagist/dt/emporiqa/sylius-plugin.svg)](https://packagist.org/packages/emporiqa/sylius-plugin)
 [![License](https://img.shields.io/packagist/l/emporiqa/sylius-plugin.svg)](LICENSE)
 [![PHP Version](https://img.shields.io/badge/php-%3E%3D8.1-8892BF.svg)](composer.json)
 
-Integrates [Sylius](https://sylius.com) with [Emporiqa](https://emporiqa.com?utm_source=github&utm_medium=readme&utm_campaign=sylius_plugin), an AI shop assistant for sales and support, in the chat on your shop and in your shop's customer emails, working with your team: a person can take over any chat, and your team answers chats and customer emails from your Emporiqa dashboard, where the team inbox and every team member are included. The plugin provides webhook-based synchronization of products and pages, in-chat cart operations with checkout, an embeddable chat widget, order status lookups, and order completion webhooks.
+Integrates [Sylius](https://sylius.com) with [Emporiqa](https://emporiqa.com?utm_source=github&utm_medium=readme&utm_campaign=sylius_plugin), the AI shop assistant and help desk for online stores. It sells and supports from your catalog in the chat on your shop, in your shop's customer emails and in messaging apps, and your team answers every chat and customer email from one Emporiqa dashboard, where anyone can take over and every team member is included. The plugin provides webhook-based synchronization of products and pages, in-chat cart operations with checkout, an embeddable chat widget, order status lookups, and order completion webhooks.
 
 **Does it work with Sylius's own AI plugins?** Yes, alongside them. Plugins such as Ask AI work for you in the admin; Emporiqa is the AI chatbot your shoppers talk to on the storefront. Emporiqa hosts the AI, so the bundle adds no LLM SDK to your project and there is no AI provider key to set up.
 
@@ -34,7 +34,7 @@ Everything beyond this page lives in the full developer documentation at [empori
 - **Order Status rule**: Emporiqa's ready-made Order status rule looks orders up through a signed, rate-limited endpoint; a signed-in shopper gives only the number of an order they placed signed in
 - **Signed-in customers**: a signed-in shopper sees the price your shop calculates for them, is greeted by first name, and is not asked for a name or email when the chat passes them to your team
 - **Other ready-made rules**: under Settings > Rules in Emporiqa, returns, cancellations, order changes, quotes and invoice requests go to your team by email
-- **Team inbox**: your team answers chats and customer emails in the Emporiqa dashboard, with unlimited team members and no seat fees. Anyone can take over a chat, transfer it, reply with saved replies and hand it back to the AI with a note only the team sees. Labels show why a shopper asked for a person, Mine lists the chats you hold, and New reply marks the ones where the shopper wrote back. If nobody picks up a live request within a few minutes (you choose how many, or switch it off), the chat tells the shopper and answers again, and the request waits for your team's follow-up.
+- **Help desk**: your team answers chats and customer emails in the Emporiqa dashboard, with unlimited team members and no seat fees. Anyone can take over a chat, transfer it, reply with saved replies and hand it back to the AI with a note only the team sees. Labels show why a shopper asked for a person, Mine lists the chats you hold, and New reply marks the ones where the shopper wrote back. If nobody picks up a live request within a few minutes (you choose how many, or switch it off), the chat tells the shopper and answers again, and the request waits for your team's follow-up.
 - **Customer info**: the plugin tells Emporiqa a signed-in shopper's name, email and newest orders (`actions/customer-info`). Emporiqa uses it to answer "where is my order?" with their newest order when they give no number, and to fill in their email in your rules
 - **Orders by email**: when an owner switches on order lookups by email address in Emporiqa, your team sees the orders a customer placed with their email address next to that customer's email (`actions/orders-by-email`), without asking for an order number
 - **Order Completion**: Webhook notification when checkout completes (supports both Sylius 1.x and 2.x)
@@ -344,7 +344,7 @@ Product, variant and page changes reach Emporiqa automatically through Sylius re
 
 ## Pricing
 
-The plugin is free. Emporiqa is a paid service: every store starts with free credit, and no card is needed to sign up. Your team's inbox and every team member are included, with no seat fees. Pricing: [emporiqa.com/pricing/](https://emporiqa.com/pricing/?utm_source=sylius&utm_medium=readme)
+The plugin is free. Emporiqa is a paid service: you pay per conversation, with no monthly fee, and every store starts with signup credit, no card needed. The help desk and every team member are included, with no seat fees. Pricing: [emporiqa.com/pricing/](https://emporiqa.com/pricing/?utm_source=sylius&utm_medium=readme)
 
 ## Support
 
@@ -359,4 +359,4 @@ MIT License - see [LICENSE](LICENSE) file for details.
 
 ## Who makes Emporiqa
 
-Emporiqa is built by [Rosel Group LTD](https://emporiqa.com/about/), an EU company based in Sofia, Bulgaria, founded by [Rosen Hristov](https://www.linkedin.com/in/rosen-hristov/), who has built e-commerce software for 15 years. He works with every store himself, before and after the sale. It is GDPR-compliant and never uses shopper data to train AI models. This plugin is listed on [Sylius Addons](https://addons.sylius.com/en_US/products/emporiqa), which reviews every submission before it goes on the shelf, and it installs from Packagist with Composer.
+Emporiqa is built and run by [Rosel Group LTD](https://emporiqa.com/about/), an EU software company in Sofia, Bulgaria, founded by [Rosen Hristov](https://www.linkedin.com/in/rosen-hristov/), a former agency CTO who has built e-commerce software for 15 years. We work with every store ourselves, before and after the sale. It is GDPR-compliant and never uses shopper data to train AI models. This plugin is listed on [Sylius Addons](https://addons.sylius.com/en_US/products/emporiqa), which reviews every submission before it goes on the shelf, and it installs from Packagist with Composer.
