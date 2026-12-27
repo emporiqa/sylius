@@ -214,14 +214,24 @@ abstract class AbstractSyncCommand extends Command
             return;
         }
 
-        if ($this->webhookSender->sendBatch($eventsBatch)) {
-            $successCount += count($eventsBatch);
-            return;
+        try {
+            if ($this->webhookSender->sendBatch($eventsBatch)) {
+                $successCount += count($eventsBatch);
+                return;
+            }
+            $message = $this->webhookSender->getLastError();
+        } catch (\JsonException $e) {
+            // Text that is not valid UTF-8, such as one a listener cut in the
+            // middle of a character, costs this batch, not the whole sync.
+            $message = sprintf('%s (not sent; the items are in the log)', $e->getMessage());
+            $this->logger?->error('A sync batch cannot be encoded', [
+                'items' => array_map(fn (array $event) => $event['data']['identification_number'] ?? '?', $eventsBatch),
+                'error' => $e->getMessage(),
+            ]);
         }
 
         $errorCount += count($eventsBatch);
 
-        $message = $this->webhookSender->getLastError();
         if ($message !== null && $message !== '') {
             $io->newLine();
             $io->warning(sprintf('Batch failed: %s', $message));

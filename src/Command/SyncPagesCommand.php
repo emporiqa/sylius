@@ -6,6 +6,7 @@ namespace Emporiqa\SyliusPlugin\Command;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\QueryBuilder;
+use Emporiqa\SyliusPlugin\Event\PostFormatEvent;
 use Emporiqa\SyliusPlugin\Service\PageFormatterInterface;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
 use Emporiqa\SyliusPlugin\Service\WebhookSenderInterface;
@@ -14,6 +15,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 #[AsCommand(
     name: 'emporiqa:sync:pages',
@@ -30,6 +32,7 @@ class SyncPagesCommand extends AbstractSyncCommand
         ?LoggerInterface $logger = null,
         ?WebhookEventQueue $webhookQueue = null,
         string $webhookUrl = '',
+        private ?EventDispatcherInterface $eventDispatcher = null,
     ) {
         parent::__construct($webhookSender, $logger, $webhookQueue, $webhookUrl);
     }
@@ -99,6 +102,6 @@ class SyncPagesCommand extends AbstractSyncCommand
 
     protected function formatEntity(object $entity): array
     {
-        return $this->formatter->format($entity);
+        return PostFormatEvent::dispatch($this->eventDispatcher, $this->formatter->format($entity), $entity);
     }
 }

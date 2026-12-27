@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\SyliusPlugin\Command;
 
+use Emporiqa\SyliusPlugin\Event\PostFormatEvent;
 use Emporiqa\SyliusPlugin\Service\ProductFormatterInterface;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
 use Emporiqa\SyliusPlugin\Service\WebhookSenderInterface;
@@ -15,6 +16,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 #[AsCommand(
     name: 'emporiqa:test-connection',
@@ -28,6 +30,7 @@ class TestConnectionCommand extends Command
         private ProductFormatterInterface $productFormatter,
         private ?UrlGeneratorInterface $urlGenerator = null,
         private ?WebhookEventQueue $webhookQueue = null,
+        private ?EventDispatcherInterface $eventDispatcher = null,
     ) {
         parent::__construct();
     }
@@ -66,6 +69,12 @@ class TestConnectionCommand extends Command
         if (empty($events)) {
             $io->error('Product formatter returned no events. Check that the product has channels assigned.');
             return Command::FAILURE;
+        }
+
+        $events = PostFormatEvent::dispatch($this->eventDispatcher, $events, $product);
+        if (empty($events)) {
+            $io->warning('Connection not tested: a PostFormatEvent listener in your shop leaves nothing to send for this product.');
+            return Command::SUCCESS;
         }
 
         $io->text(sprintf('Sending %d event(s) via dry run...', count($events)));

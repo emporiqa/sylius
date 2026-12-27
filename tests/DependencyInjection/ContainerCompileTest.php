@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Emporiqa\SyliusPlugin\Tests\DependencyInjection;
 
+use Emporiqa\SyliusPlugin\Command\SyncPagesCommand;
+use Emporiqa\SyliusPlugin\Command\SyncProductsCommand;
+use Emporiqa\SyliusPlugin\Command\TestConnectionCommand;
 use Emporiqa\SyliusPlugin\DependencyInjection\EmporiqaExtension;
+use Emporiqa\SyliusPlugin\EventListener\PageDoctrineListener;
+use Emporiqa\SyliusPlugin\EventSubscriber\ProductEventSubscriber;
 use Emporiqa\SyliusPlugin\Service\CurrentStateBuilder;
 use Emporiqa\SyliusPlugin\Service\PageFormatterInterface;
 use PHPUnit\Framework\TestCase;
@@ -12,6 +17,7 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 /**
  * The plugin's services compile into a container as a shop has them.
@@ -49,6 +55,24 @@ class ContainerCompileTest extends TestCase
         $container = $this->compile(['cart' => ['enabled' => false]]);
 
         $this->assertInstanceOf(CurrentStateBuilder::class, $container->get(CurrentStateBuilder::class));
+    }
+
+    /** Every service that sends products or pages gets the shop's dispatcher, or PostFormatEvent never fires there. */
+    public function testTheEventDispatcherReachesEveryServiceThatSendsProductsOrPages(): void
+    {
+        $container = $this->compile(['page_entity_classes' => ['App\\Entity\\Page']]);
+        $dispatcher = $container->get(EventDispatcherInterface::class);
+
+        foreach ([
+            ProductEventSubscriber::class,
+            PageDoctrineListener::class,
+            CurrentStateBuilder::class,
+            SyncProductsCommand::class,
+            SyncPagesCommand::class,
+            TestConnectionCommand::class,
+        ] as $service) {
+            $this->assertSame($dispatcher, (new \ReflectionProperty($service, 'eventDispatcher'))->getValue($container->get($service)), $service);
+        }
     }
 
     private function compile(array $config): ContainerBuilder

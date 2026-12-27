@@ -278,7 +278,7 @@ class ProductEventSubscriber implements EventSubscriberInterface
                     unset($webhookEvent);
                 }
 
-                return $this->dispatchPostFormat($events, $product);
+                return PostFormatEvent::dispatch($this->eventDispatcher, $events, $product);
             },
             $created,
         );
@@ -302,17 +302,5 @@ class ProductEventSubscriber implements EventSubscriberInterface
         $this->eventDispatcher->dispatch($event, PreSyncEvent::NAME);
 
         return $event->isCancelled();
-    }
-
-    private function dispatchPostFormat(array $events, object $entity): array
-    {
-        if (!$this->eventDispatcher) {
-            return $events;
-        }
-
-        $event = new PostFormatEvent($events, $entity);
-        $this->eventDispatcher->dispatch($event, PostFormatEvent::NAME);
-
-        return $event->getFormattedEvents();
     }
 }

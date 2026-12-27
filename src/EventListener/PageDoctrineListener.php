@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\SyliusPlugin\EventListener;
 
+use Emporiqa\SyliusPlugin\Event\PostFormatEvent;
 use Emporiqa\SyliusPlugin\Event\PreSyncEvent;
 use Emporiqa\SyliusPlugin\Model\PageInterface;
 use Emporiqa\SyliusPlugin\Service\PageFormatterInterface;
@@ -189,7 +190,7 @@ class PageDoctrineListener implements ResetInterface
                     }
                     unset($event);
                 }
-                $this->webhookQueue->queue($events);
+                $this->webhookQueue->queue(PostFormatEvent::dispatch($this->eventDispatcher, $events, $page));
             } catch (\Throwable $e) {
                 $this->logger?->error('Failed to queue page webhook', [
                     'page_id' => $page->getId(),

@@ -4,6 +4,49 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v1.14.0] - 2026-12-27
+
+### In short
+- If your developer changes the product data sent to Emporiqa, the full
+  sync now keeps those changes. Before, every `emporiqa:sync:all` put the
+  original data back until each product was saved again.
+- The same changes can now be made to pages.
+- Shops without such custom code send the same data as before.
+
+### Fixed
+- **`PostFormatEvent` fires in the full sync** (`emporiqa:sync:products`,
+  `emporiqa:sync:all`) and in `emporiqa:test-connection`, as it does on
+  save and on retry, so all of them send the same data.
+- **`PostFormatEvent` fires for pages**, as its description always said:
+  on save, on retry and in `emporiqa:sync:pages`.
+- A text that is not valid UTF-8, for example one a listener cut in the
+  middle of a character, no longer stops a full sync. Its batch is counted
+  as an error, the log names the items, and the other batches are sent.
+
+### Changed
+- `PostFormatEvent` no longer fires for an item that is not sent at all,
+  such as a product without a channel.
+
+### Upgrade notes
+- **A `PostFormatEvent` listener now also receives pages.** If yours is
+  written for products, start it with
+  `if (!$event->getEntity() instanceof ProductInterface) { return; }`.
+  A listener that throws on a page, or empties its list, keeps that page
+  from being sent, and from being removed when it is disabled. A page
+  listener runs while the page is being saved, so keep it fast.
+- If you worked around the old behaviour by firing `PostFormatEvent`
+  yourself in the full sync, remove that code, or your listeners run twice.
+- With an empty list from a listener nothing is sent for that item. In a
+  full sync this also means the item is removed from Emporiqa when the sync
+  completes, like any item the sync did not send. A sync that sends nothing
+  at all removes nothing.
+- Stock-only changes (an order lowering the stock) still send only
+  availability and stock, without `PostFormatEvent`. A listener that
+  changes those two fields sees its values replaced by the next stock
+  change until the product is sent in full again.
+- The two sync commands and `TestConnectionCommand` take the event
+  dispatcher as an optional last constructor argument.
+
 ## [v1.13.0] - 2026-12-11
 
 ### In short

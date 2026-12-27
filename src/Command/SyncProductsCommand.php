@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Emporiqa\SyliusPlugin\Command;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Emporiqa\SyliusPlugin\Event\PostFormatEvent;
 use Emporiqa\SyliusPlugin\Service\ProductFormatterInterface;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
 use Emporiqa\SyliusPlugin\Service\WebhookSenderInterface;
 use Psr\Log\LoggerInterface;
 use Sylius\Component\Core\Repository\ProductRepositoryInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 #[AsCommand(
     name: 'emporiqa:sync:products',
@@ -26,6 +28,7 @@ class SyncProductsCommand extends AbstractSyncCommand
         ?LoggerInterface $logger = null,
         ?WebhookEventQueue $webhookQueue = null,
         string $webhookUrl = '',
+        private ?EventDispatcherInterface $eventDispatcher = null,
     ) {
         parent::__construct($webhookSender, $logger, $webhookQueue, $webhookUrl);
     }
@@ -71,6 +74,6 @@ class SyncProductsCommand extends AbstractSyncCommand
 
     protected function formatEntity(object $entity): array
     {
-        return $this->formatter->format($entity);
+        return PostFormatEvent::dispatch($this->eventDispatcher, $this->formatter->format($entity), $entity);
     }
 }

@@ -142,14 +142,8 @@ class CurrentStateBuilder implements CurrentStateBuilderInterface
         if ($this->cancelled($product, 'product')) {
             return [];
         }
-        $events = $this->productFormatter->format($product);
-        if ($this->eventDispatcher !== null) {
-            $event = new PostFormatEvent($events, $product);
-            $this->eventDispatcher->dispatch($event, PostFormatEvent::NAME);
-            $events = $event->getFormattedEvents();
-        }
 
-        return array_values($events);
+        return array_values(PostFormatEvent::dispatch($this->eventDispatcher, $this->productFormatter->format($product), $product));
     }
 
     /** @return list<array> */
@@ -162,7 +156,11 @@ class CurrentStateBuilder implements CurrentStateBuilderInterface
         foreach ($this->pageEntityClasses as $class) {
             $page = $this->entityManager->find($class, $id);
             if ($page instanceof PageInterface) {
-                return $this->cancelled($page, 'page') ? [] : array_values($this->pageFormatter->format($page));
+                if ($this->cancelled($page, 'page')) {
+                    return [];
+                }
+
+                return array_values(PostFormatEvent::dispatch($this->eventDispatcher, $this->pageFormatter->format($page), $page));
             }
         }
 
