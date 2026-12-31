@@ -66,7 +66,7 @@ class TestConnectionCommand extends Command
         ));
 
         $events = $this->productFormatter->format($product);
-        if (empty($events)) {
+        if (empty($events) || $product->getChannels()->isEmpty()) {
             $io->error('Product formatter returned no events. Check that the product has channels assigned.');
             return Command::FAILURE;
         }

@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Emporiqa\SyliusPlugin\Tests\Service;
 
+use Doctrine\Persistence\ManagerRegistry;
+use Doctrine\Persistence\ObjectManager;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
 use Emporiqa\SyliusPlugin\Service\WebhookSenderInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Symfony\Bridge\Doctrine\Messenger\DoctrineClearEntityManagerWorkerSubscriber;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
@@ -290,7 +294,7 @@ class WebhookEventQueueTest extends TestCase
         $subscribed = WebhookEventQueue::getSubscribedEvents();
 
         $this->assertArrayHasKey(WorkerMessageHandledEvent::class, $subscribed);
-        $this->assertSame(['flushOnMessageHandled', -100], $subscribed[WorkerMessageHandledEvent::class]);
+        $this->assertSame(['flushOnMessageHandled', 100], $subscribed[WorkerMessageHandledEvent::class]);
         $this->assertArrayHasKey(WorkerMessageFailedEvent::class, $subscribed);
         $this->assertSame(['discardOnMessageFailed', -100], $subscribed[WorkerMessageFailedEvent::class]);
     }
@@ -317,6 +321,59 @@ class WebhookEventQueueTest extends TestCase
         $this->queue->flushOnMessageHandled($event);
 
         $this->assertFalse($this->queue->hasPending());
+    }
+
+    public function testBuildsBeforeDoctrineIsClearedAfterAHandledMessage(): void
+    {
+        $steps = [];
+        $this->workerDispatcher($steps)->dispatch(new WorkerMessageHandledEvent(new Envelope(new \stdClass()), 'main'));
+
+        $this->assertSame(['built', 'sent', 'cleared'], $steps);
+    }
+
+    public function testRetriedMessageSendsOnlyTheSecondTry(): void
+    {
+        $steps = [];
+        $dispatcher = $this->workerDispatcher($steps);
+        $dispatcher->dispatch(new WorkerMessageFailedEvent(new Envelope(new \stdClass()), 'main', new \RuntimeException('boom')));
+        $this->assertSame(['cleared'], $steps);
+
+        $this->queueBuildInto($steps);
+        $dispatcher->dispatch(new WorkerMessageHandledEvent(new Envelope(new \stdClass()), 'main'));
+
+        $this->assertSame(['cleared', 'built', 'sent', 'cleared'], $steps);
+    }
+
+    /** The worker's dispatcher with Doctrine's own listener, and one build waiting. */
+    private function workerDispatcher(array &$steps): EventDispatcher
+    {
+        $manager = $this->createMock(ObjectManager::class);
+        $manager->method('clear')->willReturnCallback(function () use (&$steps) {
+            $steps[] = 'cleared';
+        });
+        $registry = $this->createMock(ManagerRegistry::class);
+        $registry->method('getManagers')->willReturn([$manager]);
+        $this->webhookSender->method('sendBatch')->willReturnCallback(function () use (&$steps) {
+            $steps[] = 'sent';
+
+            return true;
+        });
+
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new DoctrineClearEntityManagerWorkerSubscriber($registry));
+        $dispatcher->addSubscriber($this->queue);
+        $this->queueBuildInto($steps);
+
+        return $dispatcher;
+    }
+
+    private function queueBuildInto(array &$steps): void
+    {
+        $this->queue->queueBuild('product-1', function () use (&$steps) {
+            $steps[] = 'built';
+
+            return [['type' => 'product.updated', 'data' => ['identification_number' => 'product-1']]];
+        });
     }
 
     public function testDiscardsPendingEventsWhenMessageFails(): void

@@ -139,7 +139,7 @@ class CartControllerTest extends TestCase
         $orderItem = $this->createMock(OrderItemInterface::class);
         $orderItem->method('getVariant')->willReturn($variant);
         $orderItem->method('getQuantity')->willReturn($quantity);
-        $orderItem->method('getUnitPrice')->willReturn($unitPrice);
+        $orderItem->method('getDiscountedUnitPrice')->willReturn($unitPrice);
         $orderItem->method('getProductName')->willReturn('Test Product');
 
         return $orderItem;

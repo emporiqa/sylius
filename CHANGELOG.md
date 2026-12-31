@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v1.15.0] - 2026-12-31
+
+The chat's cart shows the same currency, prices, discounts, totals and options as your cart page, and product links go to each channel's own domain. Variants without options are told apart by their name; run `emporiqa:sync:all` once after the update.
+
 ## [v1.14.0] - 2026-12-27
 
 ### In short

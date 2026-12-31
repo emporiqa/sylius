@@ -252,7 +252,7 @@ class OrderStatusLookup
             if (count($items) >= self::MAX_ITEMS) {
                 break;
             }
-            $variant = $this->variantLabel($item, $order->getLocaleCode());
+            $variant = self::variantLabel($item, $order->getLocaleCode());
             $name = self::text($item->getProductName());
             if ($name === '') {
                 $name = $variant;
@@ -279,16 +279,16 @@ class OrderStatusLookup
      * variant's translated name, which can throw when no locale is set; the
      * line then goes without a label rather than the order without lines.
      */
-    private function variantLabel(OrderItemInterface $item, ?string $locale): string
+    public static function variantLabel(OrderItemInterface $item, ?string $locale): string
     {
         try {
-            return $this->readVariantLabel($item, $locale);
+            return self::readVariantLabel($item, $locale);
         } catch (\Throwable) {
             return '';
         }
     }
 
-    private function readVariantLabel(OrderItemInterface $item, ?string $locale): string
+    private static function readVariantLabel(OrderItemInterface $item, ?string $locale): string
     {
         $variant = $item->getVariant();
         if ($variant !== null && $variant->getProduct()?->hasOptions()) {

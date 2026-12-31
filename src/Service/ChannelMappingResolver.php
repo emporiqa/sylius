@@ -10,6 +10,9 @@ use Sylius\Component\Core\Model\ChannelInterface as CoreChannelInterface;
 
 class ChannelMappingResolver
 {
+    /** @var list<string>|null */
+    private ?array $hostnames = null;
+
     public function __construct(
         private ?ChannelRepositoryInterface $channelRepository = null,
     ) {}
@@ -32,6 +35,21 @@ class ChannelMappingResolver
         }
 
         return null;
+    }
+
+    /** @return list<string> the hostnames of the enabled channels */
+    public function getHostnames(): array
+    {
+        if ($this->hostnames === null) {
+            $this->hostnames = [];
+            foreach ($this->channelRepository?->findAll() ?? [] as $channel) {
+                if ($channel->isEnabled() && $channel->getHostname()) {
+                    $this->hostnames[] = strtolower($channel->getHostname());
+                }
+            }
+        }
+
+        return $this->hostnames;
     }
 
     public function getAllKeys(): array

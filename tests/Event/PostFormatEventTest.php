@@ -528,6 +528,8 @@ class PostFormatEventTest extends TestCase
         $query->method('setMaxResults')->willReturnSelf();
         $query->method('getSingleScalarResult')->willReturn(count($rows));
         $query->method('toIterable')->willReturn($rows);
+        $query->method('getSingleColumnResult')->willReturn(array_keys($rows));
+        $query->method('getResult')->willReturn($rows);
         $em = $this->createStub(EntityManagerInterface::class);
         $em->method('createQuery')->willReturn($query);
         $em->method('createQueryBuilder')->willReturnCallback(fn (): QueryBuilder => new QueryBuilder($em));

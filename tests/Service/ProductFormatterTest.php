@@ -1223,7 +1223,7 @@ class ProductFormatterTest extends TestCase
         $this->assertSame(['default'], $events[0]['data']['channels']);
     }
 
-    public function testFormatProductNoChannelsReturnsEmpty(): void
+    public function testFormatProductInNoChannelIsDeleted(): void
     {
         $product = $this->createMock(ProductInterface::class);
         $product->method('getId')->willReturn(1);
@@ -1232,7 +1232,7 @@ class ProductFormatterTest extends TestCase
 
         $events = $this->formatter->format($product);
 
-        $this->assertEmpty($events);
+        $this->assertSame([['type' => 'product.deleted', 'data' => ['identification_number' => 'product-1']]], $events);
     }
 
     /**

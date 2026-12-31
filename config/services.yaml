@@ -67,6 +67,15 @@ services:
             $maxOrderQuantityAttribute: '%emporiqa.max_order_quantity_attribute%'
             $conditionAttribute: '%emporiqa.condition_attribute%'
             $virtualAttribute: '%emporiqa.virtual_attribute%'
+            $defaultContext: '@emporiqa.default_request_context'
+            $translator: '@?translator'
+
+    # The router's address from framework.router.default_uri, which the request
+    # being handled never changes.
+    emporiqa.default_request_context:
+        parent: router.request_context
+        autowire: false
+        autoconfigure: false
 
     Emporiqa\SyliusPlugin\Service\ProductFormatterInterface: '@Emporiqa\SyliusPlugin\Service\ProductFormatter'
 
@@ -163,8 +172,11 @@ services:
             $eventDispatcher: '@?Symfony\Contracts\EventDispatcher\EventDispatcherInterface'
             $enabled: '%emporiqa.cart.enabled%'
             $mediaBasePath: '%emporiqa.media_base_path%'
-            $availabilityChecker: '@sylius.checker.inventory.availability'
+            $availabilityChecker: '@Sylius\Component\Inventory\Checker\AvailabilityCheckerInterface'
             $quantityLimit: '%sylius.order_item_quantity_modifier.limit%'
+            $orderProcessor: '@sylius.order_processing.order_processor'
+            $currencyContext: '@sylius.context.currency'
+            $currencyConverter: '@Sylius\Component\Currency\Converter\CurrencyConverterInterface'
         tags: ['controller.service_arguments']
 
     Emporiqa\SyliusPlugin\EventSubscriber\OrderCompleteSubscriber: ~

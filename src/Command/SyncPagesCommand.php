@@ -11,6 +11,7 @@ use Emporiqa\SyliusPlugin\Service\PageFormatterInterface;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
 use Emporiqa\SyliusPlugin\Service\WebhookSenderInterface;
 use Psr\Log\LoggerInterface;
+use Sylius\Component\Channel\Model\ChannelsAwareInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -100,8 +101,13 @@ class SyncPagesCommand extends AbstractSyncCommand
         return $query;
     }
 
+    /** One in no channel is not sent: the session's end removes it, as it does a disabled one. */
     protected function formatEntity(object $entity): array
     {
+        if ($entity instanceof ChannelsAwareInterface && $entity->getChannels()->isEmpty()) {
+            return [];
+        }
+
         return PostFormatEvent::dispatch($this->eventDispatcher, $this->formatter->format($entity), $entity);
     }
 }

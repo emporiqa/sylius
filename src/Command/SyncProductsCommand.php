@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\SyliusPlugin\Command;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\QueryBuilder;
 use Emporiqa\SyliusPlugin\Event\PostFormatEvent;
 use Emporiqa\SyliusPlugin\Service\ProductFormatterInterface;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
@@ -45,35 +46,42 @@ class SyncProductsCommand extends AbstractSyncCommand
 
     /**
      * Enabled products only: a disabled one has no page in the shop, and the
-     * session's end removes it from Emporiqa.
+     * session's end removes it from Emporiqa. Read 50 at a time, so a product
+     * disabled during a long sync is not sent as it was at the start.
      */
     protected function fetchEntities(): iterable
     {
-        $query = $this->productRepository
-            ->createQueryBuilder('p')
-            ->andWhere('p.enabled = :enabled')
-            ->setParameter('enabled', true)
-            ->getQuery();
+        $ids = $this->enabledProducts()->select('p.id')->getQuery()->getSingleColumnResult();
 
-        foreach ($query->toIterable() as $product) {
-            yield $product;
-            $this->entityManager->detach($product);
+        foreach (array_chunk($ids, 50) as $chunk) {
+            $query = $this->enabledProducts()->andWhere('p.id IN (:ids)')->setParameter('ids', $chunk)->getQuery();
+            foreach ($query->getResult() as $product) {
+                yield $product;
+                $this->entityManager->detach($product);
+            }
         }
     }
 
     protected function getTotalCount(): int
     {
-        return (int) $this->productRepository
-            ->createQueryBuilder('p')
-            ->select('COUNT(p.id)')
-            ->andWhere('p.enabled = :enabled')
-            ->setParameter('enabled', true)
-            ->getQuery()
-            ->getSingleScalarResult();
+        return (int) $this->enabledProducts()->select('COUNT(p.id)')->getQuery()->getSingleScalarResult();
     }
 
+    private function enabledProducts(): QueryBuilder
+    {
+        return $this->productRepository
+            ->createQueryBuilder('p')
+            ->andWhere('p.enabled = :enabled')
+            ->setParameter('enabled', true);
+    }
+
+    /** One in no channel is not sent: the session's end removes it, as it does a disabled one. */
     protected function formatEntity(object $entity): array
     {
+        if ($entity->getChannels()->isEmpty()) {
+            return [];
+        }
+
         return PostFormatEvent::dispatch($this->eventDispatcher, $this->formatter->format($entity), $entity);
     }
 }

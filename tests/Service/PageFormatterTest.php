@@ -299,7 +299,7 @@ class PageFormatterTest extends TestCase
         $this->assertArrayNotHasKey('B2B', $events[0]['data']['titles']);
     }
 
-    public function testFormatChannelsAwarePageWithNoChannelsReturnsEmpty(): void
+    public function testFormatChannelsAwarePageInNoChannelIsDeleted(): void
     {
         $formatter = new PageFormatter(
             $this->urlResolver,
@@ -313,7 +313,8 @@ class PageFormatterTest extends TestCase
         );
         $events = $formatter->format($page);
 
-        $this->assertEmpty($events);
+        $this->assertSame('page.deleted', $events[0]['type']);
+        $this->assertCount(1, $events);
     }
 
     public function testFormatChannelsAwarePageWithMultipleChannels(): void

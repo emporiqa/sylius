@@ -850,7 +850,7 @@ class MarketplaceCompatibilityTest extends TestCase
     }
 
     /**
-     * Product with no channels produces empty events array.
+     * The shop shows a product in no channel nowhere: it is deleted.
      */
     public function testProductWithNoChannels(): void
     {
@@ -862,7 +862,7 @@ class MarketplaceCompatibilityTest extends TestCase
         $product->method('getChannels')->willReturn(new ArrayCollection());
 
         $events = $formatter->format($product);
-        $this->assertSame([], $events);
+        $this->assertSame(['product.deleted'], array_column($events, 'type'));
     }
 
     /**

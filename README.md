@@ -56,13 +56,15 @@ Emporiqa also works with Drupal Commerce, WooCommerce, Magento, PrestaShop, Shop
 
 - PHP 8.1+ (Sylius 2.3 itself needs PHP 8.3+, and Symfony 8 needs PHP 8.4+)
 - Sylius 1.12 or later 1.x, or Sylius 2.0 to 2.3
-- Symfony 6.4, 7.x or 8.x (6.0 to 6.3 are not supported)
+- Symfony 6.4, 7.x or 8.x (6.0 to 6.3 are not supported). Symfony 8 needs Sylius 2.3, with `extra.symfony.require` set to `^8.0` in your shop's `composer.json`
 - An Emporiqa account ([sign up](https://emporiqa.com?utm_source=github&utm_medium=readme&utm_campaign=sylius_plugin))
 
-Checked on Sylius 2.3 with Symfony 8.1 and PHP 8.4, Sylius 2.2 with Symfony
-7.4 and PHP 8.3, and Sylius 1.12 with Symfony 6.4 and PHP 8.1. Sylius 1.12
-and 1.13 no longer get security fixes, and a current Composer refuses to
-install them unless their advisories are ignored: upgrade Sylius first.
+Checked on Sylius 2.3 with PHP 8.5, and with Symfony 8.2 on PHP 8.4, on Sylius
+2.0, 2.1, 2.2, 1.13 and 1.14 with PHP 8.3, and on Sylius 1.12 with PHP 8.1. Sylius 1.12 and 1.13 no longer
+get security fixes. Composer 2.9 and later refuses to install or update Sylius
+1.12, 1.13 and 1.14, because of open security advisories for them or for
+packages they need, unless you tell it to ignore those advisories: upgrade
+Sylius first if you can.
 
 ## Installation
 
@@ -73,7 +75,7 @@ There is no Sylius admin screen yet: setup is done by your developer in configur
 3. Import the plugin's routes in `config/routes/emporiqa.yaml`
 4. Create `config/packages/emporiqa.yaml`, reading the store id, webhook URL and webhook secret from environment variables
 5. Set `EMPORIQA_STORE_ID`, `EMPORIQA_WEBHOOK_URL` and `EMPORIQA_WEBHOOK_SECRET` (from your Emporiqa dashboard) and `SITE_URL` in `.env`
-6. Add the chat widget to your shop layout, then run `bin/console assets:install` and `bin/console cache:clear`
+6. Add the chat widget to your shop's pages, then run `bin/console assets:install` and `bin/console cache:clear`
 7. Run `bin/console emporiqa:test-connection`, then `bin/console emporiqa:sync:all`
 8. Test the chat in your Emporiqa dashboard and press **Go live**
 
@@ -128,15 +130,38 @@ EMPORIQA_WEBHOOK_SECRET=your_secret_key
 
 ### Add the Chat Widget
 
-In your shop layout template (e.g. `templates/bundles/SyliusShopBundle/Layout/base.html.twig`), add before `</body>`:
+Create `templates/emporiqa/widget.html.twig`:
 
 ```twig
-{# With cart support (recommended) #}
 {{ emporiqa_cart_widget() }}
-
-{# Or simple inline embed without cart #}
-{{ emporiqa_widget() }}
 ```
+
+For the chat without cart support, write `{{ emporiqa_widget() }}` instead. Use one of the two, not both.
+
+Then add it to every page of the shop, in a new file `config/packages/emporiqa_widget.yaml`. On Sylius 2.x:
+
+```yaml
+sylius_twig_hooks:
+    hooks:
+        'sylius_shop.base#javascripts':
+            emporiqa_widget:
+                template: 'emporiqa/widget.html.twig'
+                priority: -10 # after the shop's own scripts (0)
+```
+
+On Sylius 1.12 to 1.14:
+
+```yaml
+sylius_ui:
+    events:
+        sylius.shop.layout.javascripts:
+            blocks:
+                emporiqa_widget:
+                    template: 'emporiqa/widget.html.twig'
+                    priority: -10 # after the shop's own scripts (10)
+```
+
+If your shop has its own copy of Sylius's layout, you can print the widget there before `</body>` instead: `templates/bundles/SyliusShopBundle/shared/layout/base.html.twig` on Sylius 2.x, `templates/bundles/SyliusShopBundle/layout.html.twig` on 1.x.
 
 Both print external scripts only, no inline script, so a `script-src` without `'unsafe-inline'` does not block them; the chat itself needs your Emporiqa host allowed too ([troubleshooting](https://emporiqa.com/docs/widget-embedding/#troubleshooting)). Nothing they print depends on who is signed in, so a shared page cache can serve it. Keep script optimisers (Cloudflare Rocket Loader, bundlers that merge scripts) away from these tags: the scripts read their settings from their own tag, and without it signed-in shoppers are treated as guests.
 
@@ -169,6 +194,8 @@ And in `.env`:
 ```env
 SITE_URL=https://your-store.com
 ```
+
+If your shop has several channels, each on its own domain, set `default_uri` to the domain of one of them: product links then go to each channel's hostname, with the scheme, port and path of `default_uri`. If your channels share one domain, leave their hostname empty or set it to that domain; all links then use `default_uri`.
 
 Verify the connection with `bin/console emporiqa:test-connection`, then run a first full sync with `bin/console emporiqa:sync:all`. When the sync is done, test the chat in your [Emporiqa dashboard](https://emporiqa.com/platform/) and press **Go live**. New stores start with the chat off, so shoppers see nothing until you do. You can also set it up from Claude or ChatGPT: connect your assistant and it creates your store, sets up the chat and walks you through the install ([emporiqa.com/docs/ai-assistants/](https://emporiqa.com/docs/ai-assistants/)); you install the plugin and press Go live yourself. The [developer documentation](https://emporiqa.com/docs/sylius/) has the widget variants and the rest of the reference.
 
@@ -340,9 +367,20 @@ removing it, including through custom CSS or custom code, as a breach.
 
 ## Keeping your catalog in sync
 
-Product, variant and page changes reach Emporiqa automatically through Sylius resource events and Doctrine listeners, including a variant added or deleted in the admin and a page edited in one language only. Delivery is synchronous: events queue per request and flush on `kernel.terminate`, so no `messenger:consume` worker, supervisord setup, or background cron is required. If Emporiqa does not accept a batch (it is down, or the secret is wrong after a change), the changed products and pages are noted in `cache.app` and sent again later, built again from your shop at that moment, so a retry never sends an older version than one Emporiqa already has. A retry rides on a later change that Emporiqa accepted: that change goes first, then at most 25 waiting items, oldest first, each tried at most once every 10 minutes. Up to 500 items wait, for at most 7 days and 20 tries each (spaced by those 10 minutes, so hours of outage); `bin/console emporiqa:test-connection` says how many are waiting, and a completed `emporiqa:sync:all` makes them unnecessary. With `symfony/lock` installed, the list is updated under a lock. A retried deletion of an item that is gone dispatches `PreSyncEvent` with operation `delete` and an `Emporiqa\SyliusPlugin\Model\DeletedItem` as the entity, so a listener that cancels deletions is honoured. Re-run `bin/console emporiqa:sync:all` after changes that do not re-save products (a new channel, locale or currency, a moved taxon, a changed tax rate or promotion, a renamed brand attribute, a bulk import that bypasses Doctrine events, or an extended outage on the Emporiqa side), and once a week as a safety net. The commands and their flags are documented in [Console Commands](https://emporiqa.com/docs/sylius/#console-commands).
+Product and variant changes made in the Sylius admin, price and stock changes, and page changes reach Emporiqa automatically, including a variant added or deleted in the admin and a page edited in one language only. Products created, deleted or otherwise changed through Sylius's admin API or an import are not sent until the next full sync: if an ERP, a PIM or a script feeds your catalog, run `bin/console emporiqa:sync:all` after each import or every night. Delivery is synchronous: events queue per request and flush on `kernel.terminate`, so no `messenger:consume` worker, supervisord setup, or background cron is required. If Emporiqa does not accept a batch (it is down, or the secret is wrong after a change), the changed products and pages are noted in `cache.app` and sent again later, built again from your shop at that moment, so a retry never sends an older version than one Emporiqa already has. A retry rides on a later change that Emporiqa accepted: that change goes first, then at most 25 waiting items, oldest first, each tried at most once every 10 minutes. Up to 500 items wait, for at most 7 days and 20 tries each (spaced by those 10 minutes, so hours of outage); `bin/console emporiqa:test-connection` says how many are waiting, and a completed `emporiqa:sync:all` makes them unnecessary. With `symfony/lock` installed, the list is updated under a lock. A retried deletion of an item that is gone dispatches `PreSyncEvent` with operation `delete` and an `Emporiqa\SyliusPlugin\Model\DeletedItem` as the entity, so a listener that cancels deletions is honoured. Re-run `bin/console emporiqa:sync:all` after changes that do not re-save products (a new channel, locale or currency, a moved taxon, a changed tax rate or promotion, a renamed brand attribute, products created, changed or deleted through the admin API or an import, or an extended outage on the Emporiqa side), and once a week as a safety net. The commands and their flags are documented in [Console Commands](https://emporiqa.com/docs/sylius/#console-commands).
 
 `PostFormatEvent` fires whenever a product or page is formatted: on save, on retry, in the full sync and in `emporiqa:test-connection`. Check `getEntity()` to tell a product from a page. Stock-only changes send just availability and stock and do not go through it.
+
+## Remove the plugin
+
+Keep to this order: with `composer remove` first, a production shop shows an error page.
+
+1. Delete `config/packages/emporiqa_widget.yaml`, `config/packages/emporiqa.yaml`, `config/routes/emporiqa.yaml` and `templates/emporiqa/`, and take out any other place where your own templates or code use the plugin (`emporiqa_cart_widget()`, `emporiqa_widget()`, event listeners).
+2. Delete the `EmporiqaPlugin` line in `config/bundles.php`.
+3. Run `bin/console cache:clear`.
+4. Run `composer remove emporiqa/sylius-plugin`, then delete the `EMPORIQA_*` lines in `.env`.
+
+If the shop already shows an error page because the package went first, do steps 1 and 2, delete `var/cache/prod` and run `bin/console cache:clear`.
 
 ## Pricing
 

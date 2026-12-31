@@ -39,7 +39,9 @@ use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
  * async transport, the long-running `messenger:consume` worker never reaches
  * kernel.terminate or console.terminate per message, so events queued during
  * a message would stack up until the worker stops (or be lost if it is
- * killed). To cover that, we flush after each successfully handled message and
+ * killed). To cover that, we flush after each successfully handled message,
+ * before Doctrine's own worker listener (priority 0) clears the entity manager
+ * and detaches the entities the queued builds still read, and
  * discard pending events when a message fails — a failed handler's Doctrine
  * transaction is rolled back, so the queued change never persisted and must
  * not be emitted. These hooks are only registered when symfony/messenger is
@@ -133,7 +135,7 @@ class WebhookEventQueue implements EventSubscriberInterface
         ];
 
         if (class_exists(WorkerMessageHandledEvent::class)) {
-            $events[WorkerMessageHandledEvent::class] = ['flushOnMessageHandled', -100];
+            $events[WorkerMessageHandledEvent::class] = ['flushOnMessageHandled', 100];
             $events[WorkerMessageFailedEvent::class] = ['discardOnMessageFailed', -100];
         }
 

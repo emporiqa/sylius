@@ -7,16 +7,20 @@ namespace Emporiqa\SyliusPlugin\Tests\DependencyInjection;
 use Emporiqa\SyliusPlugin\Command\SyncPagesCommand;
 use Emporiqa\SyliusPlugin\Command\SyncProductsCommand;
 use Emporiqa\SyliusPlugin\Command\TestConnectionCommand;
+use Emporiqa\SyliusPlugin\Controller\CartController;
 use Emporiqa\SyliusPlugin\DependencyInjection\EmporiqaExtension;
 use Emporiqa\SyliusPlugin\EventListener\PageDoctrineListener;
 use Emporiqa\SyliusPlugin\EventSubscriber\ProductEventSubscriber;
 use Emporiqa\SyliusPlugin\Service\CurrentStateBuilder;
 use Emporiqa\SyliusPlugin\Service\PageFormatterInterface;
+use Emporiqa\SyliusPlugin\Service\ProductFormatter;
 use PHPUnit\Framework\TestCase;
+use Sylius\Component\Inventory\Checker\AvailabilityCheckerInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\Routing\RequestContext;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 /**
@@ -75,11 +79,34 @@ class ContainerCompileTest extends TestCase
         }
     }
 
+    /** The formatter's address comes from default_uri and is not the router's own context, which each request changes. */
+    public function testTheProductFormatterGetsTheConfiguredAddress(): void
+    {
+        $container = $this->compile([]);
+        $context = (new \ReflectionProperty(ProductFormatter::class, 'defaultContext'))->getValue($container->get(ProductFormatter::class));
+
+        $this->assertSame('shop.example.com', $context->getHost());
+        $this->assertNotSame($container->get('router.request_context'), $context);
+    }
+
+    /** `sylius.checker.inventory.availability` exists only from Sylius 1.14; with it a shop on 1.12 or 1.13 does not start. */
+    public function testTheStockCheckerIsNamedAsEverySyliusVersionNamesIt(): void
+    {
+        $container = new ContainerBuilder();
+        (new EmporiqaExtension())->load([self::BASE_CONFIG], $container);
+
+        $this->assertSame(
+            AvailabilityCheckerInterface::class,
+            (string) $container->getDefinition(CartController::class)->getArgument('$availabilityChecker'),
+        );
+    }
+
     private function compile(array $config): ContainerBuilder
     {
         $container = new ContainerBuilder();
         $container->setParameter('kernel.debug', false);
         $container->setParameter('sylius.order_item_quantity_modifier.limit', 9999);
+        $container->register('router.request_context', RequestContext::class)->setFactory([RequestContext::class, 'fromUri'])->setArguments(['https://shop.example.com'])->setPublic(true);
         (new EmporiqaExtension())->load([self::BASE_CONFIG + $config], $container);
 
         $stubs = [];
@@ -129,7 +156,8 @@ class ContainerCompileTest extends TestCase
             $argument = $arguments['$' . $parameter->getName()] ?? $arguments[$i] ?? null;
             if ($argument instanceof Reference) {
                 if ($argument->getInvalidBehavior() === ContainerInterface::EXCEPTION_ON_INVALID_REFERENCE
-                    && !str_starts_with((string) $argument, self::OWN_NAMESPACE)) {
+                    && !str_starts_with((string) $argument, self::OWN_NAMESPACE)
+                    && !str_starts_with((string) $argument, 'emporiqa.')) {
                     $stubs[(string) $argument] = $typeName;
                 }
             } elseif ($argument === null && $definition->isAutowired() && $typeName !== null

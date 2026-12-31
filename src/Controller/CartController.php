@@ -7,16 +7,21 @@ namespace Emporiqa\SyliusPlugin\Controller;
 use Doctrine\ORM\EntityManagerInterface;
 use Emporiqa\SyliusPlugin\Event\CartOperationEvent;
 use Emporiqa\SyliusPlugin\Service\CurrencyHelper;
+use Emporiqa\SyliusPlugin\Service\OrderStatusLookup;
 use Psr\Log\LoggerInterface;
 use Sylius\Component\Core\Model\OrderInterface;
 use Sylius\Component\Core\Model\OrderItemInterface;
 use Sylius\Component\Core\Model\ProductVariantInterface;
 use Sylius\Component\Core\Repository\ProductVariantRepositoryInterface;
+use Sylius\Component\Currency\Context\CurrencyContextInterface;
+use Sylius\Component\Currency\Context\CurrencyNotFoundException;
+use Sylius\Component\Currency\Converter\CurrencyConverterInterface;
 use Sylius\Component\Inventory\Checker\AvailabilityCheckerInterface;
 use Sylius\Component\Order\Context\CartContextInterface;
 use Sylius\Component\Order\Context\CartNotFoundException;
 use Sylius\Component\Order\Modifier\OrderItemQuantityModifierInterface;
 use Sylius\Component\Order\Modifier\OrderModifierInterface;
+use Sylius\Component\Order\Processor\OrderProcessorInterface;
 use Sylius\Component\Resource\Factory\FactoryInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -44,6 +49,9 @@ class CartController
         private string $mediaBasePath = '/media/image/',
         private ?AvailabilityCheckerInterface $availabilityChecker = null,
         private int $quantityLimit = 9999,
+        private ?OrderProcessorInterface $orderProcessor = null,
+        private ?CurrencyContextInterface $currencyContext = null,
+        private ?CurrencyConverterInterface $currencyConverter = null,
     ) {}
 
     private function guardEnabled(): ?JsonResponse
@@ -168,6 +176,7 @@ class CartController
                 if ($existingItem) {
                     $newQty = $existingItem->getQuantity() + $quantity;
                     $this->orderItemQuantityModifier->modify($existingItem, $newQty);
+                    $this->orderProcessor?->process($cart);
                 } else {
                     /** @var OrderItemInterface $orderItem */
                     $orderItem = $this->orderItemFactory->createNew();
@@ -244,6 +253,7 @@ class CartController
             }
 
             $this->orderItemQuantityModifier->modify($orderItem, $newQty);
+            $this->orderProcessor?->process($cart);
             $this->entityManager->persist($cart);
             $this->entityManager->flush();
 
@@ -495,9 +505,15 @@ class CartController
         return null;
     }
 
+    /** The amounts and the line names the shop's cart page shows. */
     private function formatCart(OrderInterface $cart, ?string $locale = null): array
     {
-        $currencyCode = $cart->getCurrencyCode() ?? '';
+        $baseCurrency = $cart->getCurrencyCode() ?? $cart->getChannel()?->getBaseCurrency()?->getCode() ?? '';
+        $currencyCode = $this->displayCurrency($baseCurrency);
+        $amount = fn (int $value): float => CurrencyHelper::toCurrencyUnits(
+            $this->currencyConverter?->convert($value, $baseCurrency, $currencyCode) ?? $value,
+            $currencyCode,
+        );
         $items = [];
         $itemCount = 0;
 
@@ -522,9 +538,9 @@ class CartController
             $items[] = [
                 'product_id' => $product ? 'product-' . $product->getId() : null,
                 'variation_id' => $variant ? 'variation-' . $variant->getId() : null,
-                'name' => $orderItem->getProductName() ?? '',
+                'name' => $this->lineName($orderItem, $locale),
                 'quantity' => $qty,
-                'unit_price' => CurrencyHelper::toCurrencyUnits($orderItem->getUnitPrice(), $currencyCode),
+                'unit_price' => $amount($orderItem->getDiscountedUnitPrice()),
                 'image_url' => $imageUrl,
                 'product_url' => $productUrl,
             ];
@@ -534,9 +550,36 @@ class CartController
         return [
             'items' => $items,
             'item_count' => $itemCount,
-            'total' => CurrencyHelper::toCurrencyUnits($cart->getTotal(), $currencyCode),
+            'total' => $amount($cart->getTotal()),
             'currency' => $currencyCode,
         ];
+    }
+
+    /** Sylius keeps the cart in the channel's base currency and converts it for display. */
+    private function displayCurrency(string $baseCurrency): string
+    {
+        if ($this->currencyConverter === null) {
+            return $baseCurrency;
+        }
+
+        try {
+            return $this->currencyContext?->getCurrencyCode() ?? $baseCurrency;
+        } catch (CurrencyNotFoundException) {
+            return $baseCurrency;
+        }
+    }
+
+    /** With the options, or the variant's name, when the product has several variants. */
+    private function lineName(OrderItemInterface $orderItem, ?string $locale): string
+    {
+        $name = $orderItem->getProductName() ?? '';
+        $product = $orderItem->getVariant()?->getProduct();
+        if ($product === null || (!$product->hasOptions() && $product->getVariants()->count() < 2)) {
+            return $name;
+        }
+        $label = OrderStatusLookup::variantLabel($orderItem, $locale);
+
+        return $label === '' ? $name : $name . ' - ' . $label;
     }
 
     private function buildCheckoutUrl(OrderInterface $cart, ?string $locale = null): ?string

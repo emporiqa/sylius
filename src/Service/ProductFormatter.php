@@ -15,8 +15,10 @@ use Sylius\Component\Core\Model\ProductInterface;
 use Sylius\Component\Core\Model\ProductVariantInterface;
 use Sylius\Component\Taxonomy\Model\TaxonInterface;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Routing\RequestContext;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 class ProductFormatter implements ProductFormatterInterface
 {
@@ -39,29 +41,24 @@ class ProductFormatter implements ProductFormatterInterface
         private string $conditionAttribute = 'condition',
         private string $virtualAttribute = 'virtual',
         private ?PriceEntryBuilder $priceEntries = null,
+        private ?RequestContext $defaultContext = null,
+        private ?TranslatorInterface $translator = null,
     ) {
         $this->priceEntries ??= new PriceEntryBuilder();
     }
 
     /**
-     * A disabled product is answered with its deletion: the shop gives its
-     * page a 404, so the chat must not offer it. A disabled variant of an
+     * A disabled product, or one in no channel, is answered with its
+     * deletion: the shop gives its page a 404, so the chat must not offer it.
+     * A disabled variant of an
      * enabled product is removed the same way, while the product's parent
      * stays and keeps the shape it has (a product does not turn simple
      * because a variant is switched off).
      */
     public function format(ProductInterface $product): array
     {
-        if (!$product->isEnabled()) {
+        if (!$product->isEnabled() || $product->getChannels()->isEmpty()) {
             return $this->formatForDeletion($product);
-        }
-
-        $channels = $product->getChannels();
-        if ($channels->isEmpty()) {
-            $this->logger?->debug('Product has no channels, skipping', [
-                'product_id' => $product->getId(),
-            ]);
-            return [];
         }
 
         $variants = $product->getVariants();
@@ -155,8 +152,8 @@ class ProductFormatter implements ProductFormatterInterface
                 $lang = $locale;
 
                 $names[$empChannelKey][$lang] = $translation->getName();
-                $descriptions[$empChannelKey][$lang] = strip_tags($translation->getDescription() ?? '');
-                $links[$empChannelKey][$lang] = $this->generateProductUrl($product, $locale);
+                $descriptions[$empChannelKey][$lang] = PlainText::fromHtml($translation->getDescription() ?? '');
+                $links[$empChannelKey][$lang] = $this->generateProductUrl($product, $locale, $channel);
                 $categories[$empChannelKey][$lang] = $this->getCategoryNamesForLocale($product, $locale);
                 $attributes[$empChannelKey][$lang] = $this->getProductAttributes($product, $locale, $channel) ?: new \stdClass();
             }
@@ -235,11 +232,11 @@ class ProductFormatter implements ProductFormatterInterface
                 $lang = $locale;
 
                 $names[$empChannelKey][$lang] = $translation->getName();
-                $descriptions[$empChannelKey][$lang] = strip_tags($translation->getDescription() ?? '');
-                $links[$empChannelKey][$lang] = $this->generateProductUrl($product, $locale);
+                $descriptions[$empChannelKey][$lang] = PlainText::fromHtml($translation->getDescription() ?? '');
+                $links[$empChannelKey][$lang] = $this->generateProductUrl($product, $locale, $channel);
                 $categories[$empChannelKey][$lang] = $this->getCategoryNamesForLocale($product, $locale);
                 $attributes[$empChannelKey][$lang] = $this->getProductAttributes($product, $locale, $channel) ?: new \stdClass();
-                $variationAttributes[$empChannelKey][$lang] = $this->getVariationAttributeNames($product, $locale);
+                $variationAttributes[$empChannelKey][$lang] = $this->getVariationAttributeNames($product, $locale, $channel);
             }
 
             $brands[$empChannelKey] = $this->getBrandValue($product) ?? '';
@@ -314,7 +311,7 @@ class ProductFormatter implements ProductFormatterInterface
                 $translation = $this->findTranslationForLocale($product->getTranslations(), $locale);
                 $lang = $locale;
 
-                $variantOptionAttrs = $this->getVariantOptionAttributes($variant, $locale);
+                $variantOptionAttrs = $this->getVariantOptionAttributes($variant, $locale) ?: $this->getVariantNameAttribute($variant, $locale, $channel);
                 $baseName = $translation?->getName() ?? $variant->getCode() ?? '';
                 $variantName = $baseName;
                 if (!empty($variantOptionAttrs)) {
@@ -322,8 +319,8 @@ class ProductFormatter implements ProductFormatterInterface
                 }
 
                 $names[$empChannelKey][$lang] = $variantName;
-                $links[$empChannelKey][$lang] = $this->generateProductUrl($product, $locale);
-                $mergedAttrs = array_merge(
+                $links[$empChannelKey][$lang] = $this->generateProductUrl($product, $locale, $channel);
+                $mergedAttrs = array_replace(
                     $this->getProductAttributes($product, $locale, $channel),
                     $variantOptionAttrs,
                 );
@@ -587,8 +584,38 @@ class ProductFormatter implements ProductFormatterInterface
         return $attrs;
     }
 
-    private function getVariationAttributeNames(ProductInterface $product, string $locale): array
+    /**
+     * Without options, Sylius's product page lists the variants by name under
+     * the heading "Variant": here that heading and this variant's name.
+     *
+     * @return array<string, string>
+     */
+    private function getVariantNameAttribute(ProductVariantInterface $variant, string $locale, ChannelInterface $channel): array
     {
+        if ($variant->getProduct()?->hasOptions()) {
+            return [];
+        }
+        $translations = $variant->getTranslations();
+        $name = $this->findTranslationForLocale($translations, $locale)?->getName()
+            ?: $translations->get((string) $channel->getDefaultLocale()?->getCode())?->getName();
+        if (!$name) {
+            return [];
+        }
+        $heading = $this->translator?->trans('sylius.ui.variant', [], null, $locale) ?? 'Variant';
+
+        return [$heading === 'sylius.ui.variant' ? 'Variant' : $heading => $name];
+    }
+
+    private function getVariationAttributeNames(ProductInterface $product, string $locale, ChannelInterface $channel): array
+    {
+        if (!$product->hasOptions()) {
+            foreach ($product->getVariants() as $variant) {
+                if ($attribute = $this->getVariantNameAttribute($variant, $locale, $channel)) {
+                    return array_keys($attribute);
+                }
+            }
+        }
+
         $attributes = [];
         foreach ($product->getOptions() as $option) {
             try {
@@ -896,7 +923,50 @@ class ProductFormatter implements ProductFormatterInterface
         return false;
     }
 
-    private function generateProductUrl(ProductInterface $product, string $locale): string
+    /**
+     * The shop's address from `default_uri`: a save runs on the admin's host.
+     * Without a default_uri Symfony's default is localhost, and the current
+     * address is the better guess.
+     */
+    private function shopContext(): RequestContext
+    {
+        $default = $this->defaultContext;
+
+        return $default === null || $this->isLocalHost($default->getHost()) ? $this->router->getContext() : $default;
+    }
+
+    /**
+     * The shop's address with the channel's own hostname, but only when the
+     * host of default_uri is itself a channel's hostname: that shows the
+     * hostnames are the public ones. A shop that tells its channels apart in
+     * another way may hold internal names or placeholders there.
+     */
+    private function channelContext(ChannelInterface $channel): RequestContext
+    {
+        $context = $this->shopContext();
+        if ($context === $this->router->getContext()) {
+            return $context;
+        }
+
+        $withoutWww = fn (string $host): string => preg_replace('/^www\./', '', strtolower($host));
+        $shopHost = $withoutWww($context->getHost());
+        $hostname = strtolower((string) $channel->getHostname());
+        if ($withoutWww($hostname) !== $shopHost
+            && preg_match('/^[a-z0-9._-]+$/D', $hostname) === 1
+            && !$this->isLocalHost($hostname)
+            && in_array($shopHost, array_map($withoutWww, $this->channelMappingResolver->getHostnames()), true)) {
+            return (clone $context)->setHost($hostname);
+        }
+
+        return $context;
+    }
+
+    private function isLocalHost(string $host): bool
+    {
+        return preg_match('/^(|127\..*|\[?::1\]?|(.+\.)?localhost)$/iD', $host) === 1;
+    }
+
+    private function generateProductUrl(ProductInterface $product, string $locale, ChannelInterface $channel): string
     {
         $translation = $this->findTranslationForLocale($product->getTranslations(), $locale);
         $slug = $translation?->getSlug();
@@ -904,7 +974,10 @@ class ProductFormatter implements ProductFormatterInterface
             return '';
         }
 
+        $current = $this->router->getContext();
         try {
+            $this->router->setContext($this->channelContext($channel));
+
             return $this->router->generate(
                 'sylius_shop_product_show',
                 ['slug' => $slug, '_locale' => $locale],
@@ -918,6 +991,8 @@ class ProductFormatter implements ProductFormatterInterface
             ]);
 
             return '';
+        } finally {
+            $this->router->setContext($current);
         }
     }
 
@@ -927,7 +1002,7 @@ class ProductFormatter implements ProductFormatterInterface
             return '';
         }
 
-        $context = $this->router->getContext();
+        $context = $this->shopContext();
         $host = $context->getHost();
         if ($host) {
             $scheme = $context->getScheme() ?: 'https';

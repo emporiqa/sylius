@@ -23,6 +23,7 @@ class PageFormatter implements PageFormatterInterface
     /**
      * A page entity with an enabled flag that is off is answered with its
      * deletion: the shop no longer shows it, so the chat must not link it.
+     * So is a page taken out of all its channels.
      */
     public function format(PageInterface $page): array
     {
@@ -44,8 +45,8 @@ class PageFormatter implements PageFormatterInterface
 
         $channelKeys = $this->getChannelKeysForPage($page);
         if (empty($channelKeys)) {
-            $this->logger?->debug('Page has no channels, skipping', ['page_id' => $page->getId()]);
-            return [];
+            $this->logger?->debug('Page has no channels', ['page_id' => $page->getId()]);
+            return $page instanceof ChannelsAwareInterface ? $this->formatForDeletion($page) : [];
         }
 
         $titles = [];
@@ -66,7 +67,7 @@ class PageFormatter implements PageFormatterInterface
                 $lang = $locale;
 
                 $titles[$empChannelKey][$lang] = $translation->getTitle();
-                $contents[$empChannelKey][$lang] = strip_tags($translation->getContent() ?? '');
+                $contents[$empChannelKey][$lang] = PlainText::fromHtml($translation->getContent() ?? '');
                 $links[$empChannelKey][$lang] = $this->urlResolver->resolveUrl($page, $locale);
             }
         }
