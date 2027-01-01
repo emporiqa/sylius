@@ -6,16 +6,21 @@ namespace Emporiqa\SyliusPlugin\Tests\Service;
 
 use Doctrine\Persistence\ManagerRegistry;
 use Doctrine\Persistence\ObjectManager;
+use Emporiqa\SyliusPlugin\Service\CurrentStateBuilderInterface;
+use Emporiqa\SyliusPlugin\Service\GuestContext;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
 use Emporiqa\SyliusPlugin\Service\WebhookSenderInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Sylius\Component\Core\Model\ShopUserInterface;
 use Symfony\Bridge\Doctrine\Messenger\DoctrineClearEntityManagerWorkerSubscriber;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
+use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 
 class WebhookEventQueueTest extends TestCase
 {
@@ -1083,6 +1088,89 @@ class WebhookEventQueueTest extends TestCase
             new WorkerMessageFailedEvent(new Envelope(new \stdClass()), 'async', new \RuntimeException('boom')),
         );
         $this->queue->flush();
+    }
+
+    private function signedIn(?string $userClass): TokenStorage
+    {
+        $tokens = new TokenStorage();
+        $token = $this->createMock(TokenInterface::class);
+        if ($userClass !== null) {
+            $token->method('getUser')->willReturn($this->createMock($userClass));
+        }
+        $tokens->setToken($token);
+
+        return $tokens;
+    }
+
+    /** What is sent is for everyone: a shop's own price rules must not see who is signed in while it is built. */
+    public function testAQueuedProductIsBuiltAsAGuest(): void
+    {
+        $tokens = $this->signedIn(ShopUserInterface::class);
+        $sender = new StatusWebhookSender([], null);
+        $queue = new WebhookEventQueue($sender, guest: new GuestContext($tokens));
+
+        $queue->queueBuild('product-1', fn (): array => [self::ev('product-1', $tokens->getToken() === null ? 'public' : 'own')]);
+        $queue->flush();
+
+        $this->assertSame(['product-1:public'], $sender->sent(0));
+        $this->assertNotNull($tokens->getToken());
+    }
+
+    /**
+     * 1.15.0 built a kept product again in the next request that sent
+     * something, with that shopper signed in: a wholesale customer's order
+     * made their price the public one. A price calculator may also remember
+     * the prices of this request, so the retry waits for another one.
+     */
+    public function testAKeptItemWaitsWhileAShopperIsSignedIn(): void
+    {
+        $cache = new ArrayAdapter();
+        $db = new FakeCurrentState(['product-1' => 'v1']);
+        $sender = new StatusWebhookSender([false], 503);
+        $failing = new WebhookEventQueue($sender, null, $cache, $db);
+        $failing->queue([self::ev('product-1', 'v1')]);
+        $failing->flush();
+        self::age($cache, WebhookEventQueue::RETRY_PAUSE_SECONDS);
+
+        $shopper = new WebhookEventQueue($sender, null, $cache, $db, null, new GuestContext($this->signedIn(ShopUserInterface::class)));
+        $shopper->queue([self::ev('product-2', 'x')]);
+        $shopper->flush();
+        $this->assertSame(['product-2:x'], $sender->sent(1));
+        $this->assertSame(1, $shopper->retainedCount());
+
+        $guest = new WebhookEventQueue($sender, null, $cache, $db, null, new GuestContext(new TokenStorage()));
+        $guest->queue([self::ev('product-3', 'y')]);
+        $guest->flush();
+        $this->assertSame(['product-3:y', 'product-1:v1'], $sender->sent(2));
+        $this->assertSame(0, $guest->retainedCount());
+    }
+
+    public function testAKeptItemIsBuiltAgainWithNobodySignedIn(): void
+    {
+        $cache = new ArrayAdapter();
+        $tokens = $this->signedIn(null);
+        $db = new class($tokens) implements CurrentStateBuilderInterface {
+            public ?bool $signedIn = null;
+
+            public function __construct(private TokenStorage $tokens) {}
+
+            public function build(array $identificationNumbers, array &$failed = []): array
+            {
+                $this->signedIn = $this->tokens->getToken() !== null;
+
+                return [];
+            }
+        };
+        $sender = new StatusWebhookSender([false], 503);
+        $queue = new WebhookEventQueue($sender, null, $cache, $db, null, new GuestContext($tokens));
+        $queue->queue([self::ev('product-1', 'v1')]);
+        $queue->flush();
+        self::age($cache, WebhookEventQueue::RETRY_PAUSE_SECONDS);
+        $queue->queue([self::ev('product-2', 'x')]);
+        $queue->flush();
+
+        $this->assertFalse($db->signedIn);
+        $this->assertNotNull($tokens->getToken());
     }
 }
 

@@ -16,6 +16,7 @@ use Doctrine\ORM\UnitOfWork;
 use Emporiqa\SyliusPlugin\EventListener\PageDoctrineListener;
 use Emporiqa\SyliusPlugin\Model\PageInterface;
 use Emporiqa\SyliusPlugin\Service\ChannelMappingResolver;
+use Emporiqa\SyliusPlugin\Service\GuestContext;
 use Emporiqa\SyliusPlugin\Service\PageFormatter;
 use Emporiqa\SyliusPlugin\Service\PageUrlResolverInterface;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
@@ -23,6 +24,8 @@ use Emporiqa\SyliusPlugin\Service\WebhookSenderInterface;
 use PHPUnit\Framework\TestCase;
 use Sylius\Component\Channel\Repository\ChannelRepositoryInterface;
 use Sylius\Component\Core\Model\ChannelInterface;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
+use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 
 class ListenerTestPage implements PageInterface
 {
@@ -96,6 +99,17 @@ class ListenerTestPageTranslation
     }
 }
 
+/** Text of a page kept in a row of its own, as sylius/cms-plugin does. */
+class ListenerTestContentElement
+{
+    public function __construct(private ?object $page) {}
+
+    public function getPage(): ?object
+    {
+        return $this->page;
+    }
+}
+
 class PageDoctrineListenerTest extends TestCase
 {
     /** @var list<list<array>> */
@@ -116,6 +130,7 @@ class PageDoctrineListenerTest extends TestCase
             return true;
         });
         $this->queue = new WebhookEventQueue($sender);
+        $this->url = fn (): string => 'https://shop.example.com/page';
         $this->unitOfWork = $this->createMock(UnitOfWork::class);
         $this->entityManager = $this->createMock(EntityManagerInterface::class);
         $this->entityManager->method('getUnitOfWork')->willReturn($this->unitOfWork);
@@ -131,17 +146,20 @@ class PageDoctrineListenerTest extends TestCase
 
     private ?PageDoctrineListener $listener = null;
 
-    private function listener(): PageDoctrineListener
+    /** @var \Closure(): string */
+    private \Closure $url;
+
+    private function listener(?GuestContext $guest = null): PageDoctrineListener
     {
         $channel = $this->createMock(ChannelInterface::class);
         $channel->method('getCode')->willReturn('default');
         $channels = $this->createMock(ChannelRepositoryInterface::class);
         $channels->method('findAll')->willReturn([$channel]);
         $urls = $this->createMock(PageUrlResolverInterface::class);
-        $urls->method('resolveUrl')->willReturn('https://shop.example.com/page');
+        $urls->method('resolveUrl')->willReturnCallback($this->url);
         $formatter = new PageFormatter($urls, new ChannelMappingResolver($channels), ['en_US', 'de_DE']);
 
-        return $this->listener = new PageDoctrineListener($this->queue, $formatter, [ListenerTestPage::class]);
+        return $this->listener = new PageDoctrineListener($this->queue, $formatter, [ListenerTestPage::class], guest: $guest);
     }
 
     /** Doctrine's onFlush and postFlush, then the queue's flush at the end of the request. */
@@ -364,5 +382,63 @@ class PageDoctrineListenerTest extends TestCase
         $this->listener()->postUpdate(new PostUpdateEventArgs($translation, $this->entityManager));
 
         $this->assertFalse($this->queue->hasPending());
+    }
+
+    /**
+     * sylius/cms-plugin keeps a page's text in content elements: editing one
+     * changes that row alone, and the chat kept answering with the old text.
+     */
+    public function testEditingOrAddingOnlyAContentElementSendsThePage(): void
+    {
+        $page = new ListenerTestPage(7);
+        $page->translate('en_US', 'Returns', '60 days');
+        $listener = $this->listener();
+
+        $listener->postUpdate(new PostUpdateEventArgs(new ListenerTestContentElement($page), $this->entityManager));
+        $listener->postPersist(new PostPersistEventArgs(new ListenerTestContentElement($page), $this->entityManager));
+        $events = $this->flushed();
+
+        $this->assertSame(['page.updated'], array_column($events, 'type'));
+        $this->assertSame('page-7', $events[0]['data']['identification_number']);
+    }
+
+    /** Taken off the page, the element no longer names it (the CMS plugin sets its page to null). */
+    public function testRemovingAContentElementSendsThePage(): void
+    {
+        $page = new ListenerTestPage(7);
+        $page->translate('en_US', 'Returns', '60 days');
+        $this->unitOfWork->method('isScheduledForDelete')->willReturn(false);
+        $this->unitOfWork->method('getEntityChangeSet')->willReturn(['page' => [$page, null]]);
+
+        $this->listener()->preRemove(new PreRemoveEventArgs(new ListenerTestContentElement(null), $this->entityManager));
+
+        $this->assertSame(['page.updated'], array_column($this->flushed(), 'type'));
+    }
+
+    /** A block's element, or an entity whose getPage() is something else, is no page of ours. */
+    public function testAContentElementOfAnotherEntityIsIgnored(): void
+    {
+        $listener = $this->listener();
+        foreach ([null, new \stdClass()] as $page) {
+            $element = new ListenerTestContentElement($page);
+            $listener->postUpdate(new PostUpdateEventArgs($element, $this->entityManager));
+            $listener->preRemove(new PreRemoveEventArgs($element, $this->entityManager));
+        }
+
+        $this->assertSame([], $this->flushed());
+    }
+
+    public function testAPageIsBuiltAsAGuest(): void
+    {
+        $tokens = new TokenStorage();
+        $tokens->setToken($this->createMock(TokenInterface::class));
+        $this->url = fn (): string => $tokens->getToken() === null ? 'guest' : 'signed in';
+        $page = new ListenerTestPage(7);
+        $page->translate('en_US', 'Returns', '60 days');
+
+        $this->listener(new GuestContext($tokens))->postUpdate(new PostUpdateEventArgs($page, $this->entityManager));
+
+        $this->assertSame('guest', $this->flushed()[0]['data']['links']['default']['en_US']);
+        $this->assertNotNull($tokens->getToken());
     }
 }

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v1.15.1] - 2027-01-01
+
+Prices sent to Emporiqa are always the public ones, also in shops where signed-in customers have their own, and with the new `CustomerPricesEvent` a shop can give a customer no prices. Editing only the text of a page made with Sylius' CMS plugin now sends the page.
+
 ## [v1.15.0] - 2026-12-31
 
 The chat's cart shows the same currency, prices, discounts, totals and options as your cart page, and product links go to each channel's own domain. Variants without options are told apart by their name; run `emporiqa:sync:all` once after the update.

@@ -7,6 +7,7 @@ namespace Emporiqa\SyliusPlugin\EventListener;
 use Emporiqa\SyliusPlugin\Event\PostFormatEvent;
 use Emporiqa\SyliusPlugin\Event\PreSyncEvent;
 use Emporiqa\SyliusPlugin\Model\PageInterface;
+use Emporiqa\SyliusPlugin\Service\GuestContext;
 use Emporiqa\SyliusPlugin\Service\PageFormatterInterface;
 use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
@@ -16,6 +17,7 @@ use Doctrine\ORM\Event\PostPersistEventArgs;
 use Doctrine\ORM\Event\PostUpdateEventArgs;
 use Doctrine\ORM\Event\PreRemoveEventArgs;
 use Doctrine\ORM\Events;
+use Doctrine\ORM\UnitOfWork;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
@@ -73,7 +75,9 @@ class PageDoctrineListener implements ResetInterface
         private bool $syncEnabled = true,
         private ?LoggerInterface $logger = null,
         private ?EventDispatcherInterface $eventDispatcher = null,
+        private ?GuestContext $guest = null,
     ) {
+        $this->guest ??= new GuestContext();
         $this->createdPages = new \WeakMap();
         $this->changedPages = new \WeakMap();
     }
@@ -81,7 +85,7 @@ class PageDoctrineListener implements ResetInterface
     public function postPersist(PostPersistEventArgs $args): void
     {
         $entity = $args->getObject();
-        $page = $this->pageOfTranslation($entity);
+        $page = $this->pageOfPart($entity);
         if ($page !== null) {
             if (!isset($this->createdPages[$page])) {
                 $this->markUpdated($page);
@@ -103,7 +107,7 @@ class PageDoctrineListener implements ResetInterface
     public function postUpdate(PostUpdateEventArgs $args): void
     {
         $entity = $args->getObject();
-        $page = $this->pageOfTranslation($entity) ?? ($this->supports($entity) ? $entity : null);
+        $page = $this->pageOfPart($entity) ?? ($this->supports($entity) ? $entity : null);
         if ($page !== null) {
             $this->markUpdated($page);
         }
@@ -112,10 +116,10 @@ class PageDoctrineListener implements ResetInterface
     public function preRemove(PreRemoveEventArgs $args): void
     {
         $entity = $args->getObject();
-        $page = $this->pageOfTranslation($entity);
+        $page = $this->pageOfPart($entity) ?? $this->pageItWasOn($entity, $args->getObjectManager()->getUnitOfWork());
         if ($page !== null) {
-            // A locale removed from a page that stays; when the page itself is
-            // being deleted its own preRemove builds the deletion.
+            // A locale or text removed from a page that stays; when the page
+            // itself is being deleted its own preRemove builds the deletion.
             if (!$args->getObjectManager()->getUnitOfWork()->isScheduledForDelete($page)) {
                 $this->markUpdated($page);
             }
@@ -181,16 +185,7 @@ class PageDoctrineListener implements ResetInterface
             }
 
             try {
-                $events = $this->formatter->format($page);
-                if ($type === 'page.created') {
-                    foreach ($events as &$event) {
-                        if ($event['type'] === 'page.updated') {
-                            $event['type'] = 'page.created';
-                        }
-                    }
-                    unset($event);
-                }
-                $this->webhookQueue->queue(PostFormatEvent::dispatch($this->eventDispatcher, $events, $page));
+                $this->webhookQueue->queue($this->guest->run(fn (): array => $this->payload($page, $type)));
             } catch (\Throwable $e) {
                 $this->logger?->error('Failed to queue page webhook', [
                     'page_id' => $page->getId(),
@@ -198,6 +193,22 @@ class PageDoctrineListener implements ResetInterface
                 ]);
             }
         }
+    }
+
+    /** @return list<array> */
+    private function payload(PageInterface $page, string $type): array
+    {
+        $events = $this->formatter->format($page);
+        if ($type === 'page.created') {
+            foreach ($events as &$event) {
+                if ($event['type'] === 'page.updated') {
+                    $event['type'] = 'page.created';
+                }
+            }
+            unset($event);
+        }
+
+        return PostFormatEvent::dispatch($this->eventDispatcher, $events, $page);
     }
 
     private function markUpdated(PageInterface $page): void
@@ -209,23 +220,43 @@ class PageDoctrineListener implements ResetInterface
     }
 
     /**
-     * The supported page a translation entity belongs to: editing only a
-     * page's text in one language changes the translation row alone, and
-     * Doctrine then reports no change on the page.
+     * The supported page a translation or a content element belongs to:
+     * editing only a page's text changes that row alone, and Doctrine then
+     * reports no change on the page. `getPage()` is how the content elements
+     * of sylius/cms-plugin name their page.
      */
-    private function pageOfTranslation(object $entity): ?PageInterface
+    private function pageOfPart(object $entity): ?PageInterface
     {
-        if ($entity instanceof PageInterface || !method_exists($entity, 'getTranslatable')) {
+        if ($entity instanceof PageInterface) {
             return null;
         }
 
-        try {
-            $translatable = $entity->getTranslatable();
-        } catch (\Throwable) {
-            return null;
+        foreach (['getTranslatable', 'getPage'] as $getter) {
+            if (!method_exists($entity, $getter)) {
+                continue;
+            }
+            try {
+                $page = $entity->$getter();
+            } catch (\Throwable) {
+                continue;
+            }
+            if (is_object($page) && $this->supports($page)) {
+                return $page;
+            }
         }
 
-        return is_object($translatable) && $this->supports($translatable) ? $translatable : null;
+        return null;
+    }
+
+    /** A content element taken off its page no longer names it; the flush removing it has the change. */
+    private function pageItWasOn(object $entity, UnitOfWork $unitOfWork): ?PageInterface
+    {
+        if (!method_exists($entity, 'getPage')) {
+            return null;
+        }
+        $page = $unitOfWork->getEntityChangeSet($entity)['page'][0] ?? null;
+
+        return is_object($page) && $this->supports($page) ? $page : null;
     }
 
     private function supports(object $entity): bool

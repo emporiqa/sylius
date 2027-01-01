@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Emporiqa\SyliusPlugin\Service;
 
+use Emporiqa\SyliusPlugin\Event\CustomerPricesEvent;
 use Sylius\Component\Addressing\Matcher\ZoneMatcherInterface;
 use Sylius\Component\Addressing\Model\ZoneInterface;
 use Sylius\Component\Core\Factory\AddressFactoryInterface;
@@ -18,6 +19,7 @@ use Sylius\Component\Core\Repository\ProductRepositoryInterface;
 use Sylius\Component\Core\Repository\ProductVariantRepositoryInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Http\Authenticator\Token\PostAuthenticationToken;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 /**
  * The `customer_prices` ready-made rule: what one signed-in customer pays
@@ -37,7 +39,8 @@ use Symfony\Component\Security\Http\Authenticator\Token\PostAuthenticationToken;
  * A product or variant the customer cannot buy in that channel (disabled,
  * not in the channel, no price there, unknown id) is left out, never an
  * error. An unknown customer, or one without an enabled shop account, is
- * `not_found`. Nothing about the customer is returned, only prices.
+ * `not_found`. Nothing about the customer is returned, only prices. A shop
+ * can change the answer, or give no prices, with CustomerPricesEvent.
  */
 class CustomerPrices
 {
@@ -52,6 +55,7 @@ class CustomerPrices
         private ?TokenStorageInterface $tokenStorage = null,
         private ?ZoneMatcherInterface $zoneMatcher = null,
         private ?AddressFactoryInterface $addressFactory = null,
+        private ?EventDispatcherInterface $eventDispatcher = null,
     ) {}
 
     /**
@@ -110,11 +114,17 @@ class CustomerPrices
             $this->tokenStorage?->setToken($previous);
         }
 
-        return ['status' => 'found', 'data' => [
-            'currency' => $currency,
-            'prices_include_tax' => $includesTax,
-            'products' => $products === [] ? new \stdClass() : $products,
-        ]];
+        $data = ['currency' => $currency, 'prices_include_tax' => $includesTax, 'products' => $products];
+        if ($this->eventDispatcher !== null) {
+            $event = new CustomerPricesEvent($data, $customer, $channel);
+            $this->eventDispatcher->dispatch($event, CustomerPricesEvent::NAME);
+            $data = $event->getData();
+        }
+        if (($data['products'] ?? []) === []) {
+            $data['products'] = new \stdClass();
+        }
+
+        return ['status' => 'found', 'data' => $data];
     }
 
     /**

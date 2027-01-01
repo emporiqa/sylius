@@ -66,9 +66,10 @@ use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
  * Emporiqa refuses for its content (HTTP 400 or 413) is not kept, since it
  * would be refused again.
  *
+ * Product payloads, fresh or retried, are built as a guest (GuestContext).
  * A flush sends its own events first, and retries kept items only after
- * Emporiqa accepted those: at most RETRY_BATCH, oldest first, each at most
- * once per RETRY_PAUSE_SECONDS. What is kept is bounded: RETRY_MAX_ITEMS
+ * Emporiqa accepted those and no shopper is signed in: at most
+ * RETRY_BATCH, oldest first, each at most once per RETRY_PAUSE_SECONDS. What is kept is bounded: RETRY_MAX_ITEMS
  * (oldest dropped first), RETRY_TTL_SECONDS, and RETRY_MAX_ATTEMPTS tries per
  * item (spaced by the pause, so hours of outage), so one item Emporiqa keeps
  * failing cannot hold up every flush.
@@ -125,7 +126,10 @@ class WebhookEventQueue implements EventSubscriberInterface
         private ?CacheItemPoolInterface $cache = null,
         private CurrentStateBuilderInterface|\Closure|null $currentState = null,
         private ?object $lockFactory = null,
-    ) {}
+        private ?GuestContext $guest = null,
+    ) {
+        $this->guest ??= new GuestContext();
+    }
 
     public static function getSubscribedEvents(): array
     {
@@ -276,7 +280,9 @@ class WebhookEventQueue implements EventSubscriberInterface
             $this->settleOwn($kept, $done, $failed);
         }
         // Emporiqa just took this request's changes: a good moment to retry.
-        if ($kept !== [] && $failed === []) {
+        // Not in a signed-in shopper's request: a price calculator may still
+        // remember the prices it worked out for them on the page or cart.
+        if ($kept !== [] && $failed === [] && !$this->guest->isShopperSignedIn()) {
             $this->retryKept($done);
         }
     }
@@ -413,7 +419,9 @@ class WebhookEventQueue implements EventSubscriberInterface
 
         $buildFailed = [];
         try {
-            $events = $builder->build(array_keys($chosen), $buildFailed);
+            $events = $this->guest->run(function () use ($builder, $chosen, &$buildFailed): array {
+                return $builder->build(array_keys($chosen), $buildFailed);
+            });
         } catch (\Throwable $e) {
             $this->logger?->error('Failed to build the kept webhook items again; they are tried again later', ['error' => $e->getMessage()]);
 
@@ -611,7 +619,7 @@ class WebhookEventQueue implements EventSubscriberInterface
         $this->pendingBuilds = [];
         foreach ($builds as $key => $build) {
             try {
-                $this->queue(($build['build'])($build['created']));
+                $this->queue($this->guest->run(fn (): array => ($build['build'])($build['created'])));
             } catch (\Throwable $e) {
                 $this->logger?->error('Failed to build a queued webhook payload', [
                     'key' => $key,

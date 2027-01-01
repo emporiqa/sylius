@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Emporiqa\SyliusPlugin\Tests\Service;
 
 use Doctrine\Common\Collections\ArrayCollection;
+use Emporiqa\SyliusPlugin\Event\CustomerPricesEvent;
 use Emporiqa\SyliusPlugin\Service\ChannelMappingResolver;
 use Emporiqa\SyliusPlugin\Service\CustomerPrices;
 use Emporiqa\SyliusPlugin\Service\PriceEntryBuilder;
@@ -27,6 +28,7 @@ use Sylius\Component\Taxation\Calculator\DefaultCalculator;
 use Sylius\Component\Taxation\Resolver\TaxRateResolverInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 
 /**
  * customer_prices answers what that customer pays in that channel, leaves
@@ -116,7 +118,7 @@ class CustomerPricesTest extends TestCase
         return $product;
     }
 
-    private function service(?ProductVariantPricesCalculatorInterface $calculator = null, ?TaxRateResolverInterface $taxRates = null): CustomerPrices
+    private function service(?ProductVariantPricesCalculatorInterface $calculator = null, ?TaxRateResolverInterface $taxRates = null, ?EventDispatcher $dispatcher = null): CustomerPrices
     {
         $channels = $this->createMock(ChannelRepositoryInterface::class);
         $channels->method('findBy')->willReturn([$this->channel, $this->otherChannel]);
@@ -128,6 +130,7 @@ class CustomerPricesTest extends TestCase
             new ChannelMappingResolver($channels),
             new PriceEntryBuilder($calculator, null, null, $taxRates, $taxRates !== null ? new DefaultCalculator() : null),
             $this->tokens,
+            eventDispatcher: $dispatcher,
         );
     }
 
@@ -282,5 +285,39 @@ class CustomerPricesTest extends TestCase
 
         $this->assertStringNotContainsString('77', $json);
         $this->assertSame(['status', 'data'], array_keys(json_decode($json, true)));
+    }
+
+    /** A shop that hides prices says so here; without this the chat showed the price to a customer who may not see it. */
+    public function testAListenerCanGiveACustomerNoPrices(): void
+    {
+        $this->product(1, [11 => [1999, true]]);
+        $seen = null;
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(CustomerPricesEvent::NAME, function (CustomerPricesEvent $event) use (&$seen): void {
+            $seen = [$event->getCustomer(), $event->getChannel(), array_keys($event->getData()['products'])];
+            $event->hidePrices();
+        });
+
+        $answer = $this->service(dispatcher: $dispatcher)->handle($this->payload(['product-1']));
+
+        $this->assertInstanceOf(CustomerInterface::class, $seen[0]);
+        $this->assertSame($this->channel, $seen[1]);
+        $this->assertSame(['product-1'], $seen[2]);
+        $this->assertSame('{"status":"found","data":{"currency":"USD","prices_include_tax":true,"products":{}}}', json_encode($answer));
+    }
+
+    public function testAListenerCanChangeThePrices(): void
+    {
+        $this->product(1, [11 => [1999, true]]);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(CustomerPricesEvent::NAME, function (CustomerPricesEvent $event): void {
+            $data = $event->getData();
+            $data['products']['product-1']['current_price'] = 12.5;
+            $event->setData($data);
+        });
+
+        $answer = $this->service(dispatcher: $dispatcher)->handle($this->payload(['product-1']));
+
+        $this->assertSame(12.5, $answer['data']['products']['product-1']['current_price']);
     }
 }

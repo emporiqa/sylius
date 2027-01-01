@@ -12,8 +12,11 @@ use Emporiqa\SyliusPlugin\DependencyInjection\EmporiqaExtension;
 use Emporiqa\SyliusPlugin\EventListener\PageDoctrineListener;
 use Emporiqa\SyliusPlugin\EventSubscriber\ProductEventSubscriber;
 use Emporiqa\SyliusPlugin\Service\CurrentStateBuilder;
+use Emporiqa\SyliusPlugin\Service\CustomerPrices;
+use Emporiqa\SyliusPlugin\Service\GuestContext;
 use Emporiqa\SyliusPlugin\Service\PageFormatterInterface;
 use Emporiqa\SyliusPlugin\Service\ProductFormatter;
+use Emporiqa\SyliusPlugin\Service\WebhookEventQueue;
 use PHPUnit\Framework\TestCase;
 use Sylius\Component\Inventory\Checker\AvailabilityCheckerInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -61,7 +64,7 @@ class ContainerCompileTest extends TestCase
         $this->assertInstanceOf(CurrentStateBuilder::class, $container->get(CurrentStateBuilder::class));
     }
 
-    /** Every service that sends products or pages gets the shop's dispatcher, or PostFormatEvent never fires there. */
+    /** Every service that sends products, pages or prices gets the shop's dispatcher, or its events never fire there. */
     public function testTheEventDispatcherReachesEveryServiceThatSendsProductsOrPages(): void
     {
         $container = $this->compile(['page_entity_classes' => ['App\\Entity\\Page']]);
@@ -74,8 +77,22 @@ class ContainerCompileTest extends TestCase
             SyncProductsCommand::class,
             SyncPagesCommand::class,
             TestConnectionCommand::class,
+            CustomerPrices::class,
         ] as $service) {
             $this->assertSame($dispatcher, (new \ReflectionProperty($service, 'eventDispatcher'))->getValue($container->get($service)), $service);
+        }
+    }
+
+    /** Without the shop's token storage nothing is built as a guest. */
+    public function testWhatBuildsPayloadsInARequestGetsTheTokenStorage(): void
+    {
+        $container = new ContainerBuilder();
+        (new EmporiqaExtension())->load([self::BASE_CONFIG], $container);
+        $this->assertSame('security.token_storage', (string) $container->getDefinition(GuestContext::class)->getArgument('$tokenStorage'));
+
+        $container = $this->compile(['page_entity_classes' => ['App\\Entity\\Page']]);
+        foreach ([WebhookEventQueue::class, PageDoctrineListener::class] as $service) {
+            $this->assertSame($container->get(GuestContext::class), (new \ReflectionProperty($service, 'guest'))->getValue($container->get($service)), $service);
         }
     }
 

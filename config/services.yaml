@@ -12,6 +12,10 @@ services:
 
     Emporiqa\SyliusPlugin\Service\WebhookSenderInterface: '@Emporiqa\SyliusPlugin\Service\WebhookSender'
 
+    Emporiqa\SyliusPlugin\Service\GuestContext:
+        arguments:
+            $tokenStorage: '@?security.token_storage'
+
     Emporiqa\SyliusPlugin\Service\WebhookEventQueue:
         arguments:
             $cache: '@cache.app'

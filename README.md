@@ -46,9 +46,9 @@ Everything beyond this page lives in the full developer documentation at [empori
 - **Multi-language**: Syncs content in all configured Sylius locales with currency switcher support. The chat itself answers in 65 languages, independent of which locales you sync. A locale left out of `enabled_languages` is not synced, and its pages show no chat
 - **Claude and ChatGPT**: connect Claude, ChatGPT (as a custom connector) or any app that supports MCP connectors to Emporiqa, and it creates your store and sets up the chat. Later it tells you how each store is doing, who is waiting for your team and what customers emailed, and changes your settings; nothing on a live store changes before your yes ([Claude and ChatGPT connector](https://emporiqa.com/claude-chatgpt-connector/?utm_source=sylius&utm_medium=readme), [how to connect it](https://emporiqa.com/docs/ai-assistants/?utm_source=sylius&utm_medium=readme))
 - **Console Commands**: Memory-efficient sync commands with batching, dry-run, and session management
-- **Webhook Retry**: Automatic retry with backoff for transient failures; changes Emporiqa did not accept (down, a wrong secret) are kept and sent again with the next change
+- **Webhook Retry**: Automatic retry with backoff for transient failures; changes Emporiqa did not accept (down, a wrong secret) are kept and sent again with a later change
 - **Only what the shop shows**: a disabled product, variant or page is removed from Emporiqa, so the chat never links a page your shop answers with 404
-- **Extensible**: Decorate any service interface, listen to events (`PostFormatEvent`, `CartOperationEvent`, `PreSyncEvent`, etc.)
+- **Extensible**: Decorate any service interface, listen to events (`PostFormatEvent`, `CartOperationEvent`, `CustomerPricesEvent`, `PreSyncEvent`, etc.)
 
 Emporiqa also works with Drupal Commerce, WooCommerce, Magento, PrestaShop, Shopware, and any store via webhook API. One Emporiqa account and dashboard runs across all of them.
 
@@ -304,6 +304,27 @@ The same address also answers `actions/customer-prices`, which gives
 Emporiqa the prices a signed-in customer pays. In Sylius core that is the
 channel price with its catalog promotions, the same as the synced price.
 
+To change that answer, or to give a customer no prices, listen to
+`CustomerPricesEvent` (`emporiqa.customer_prices`). A product without an
+entry falls back to the synced price, so a shop that hides prices also takes
+them out of the sync with `PostFormatEvent`:
+
+```php
+use Emporiqa\SyliusPlugin\Event\CustomerPricesEvent;
+use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+
+#[AsEventListener(event: CustomerPricesEvent::NAME)]
+final class ApprovedCustomersOnlyListener
+{
+    public function __invoke(CustomerPricesEvent $event): void
+    {
+        if ($event->getCustomer()->getGroup()?->getCode() !== 'wholesale') {
+            $event->hidePrices();
+        }
+    }
+}
+```
+
 ### Customer info
 
 The same address answers `actions/customer-info`: for a signed-in shopper
@@ -367,7 +388,7 @@ removing it, including through custom CSS or custom code, as a breach.
 
 ## Keeping your catalog in sync
 
-Product and variant changes made in the Sylius admin, price and stock changes, and page changes reach Emporiqa automatically, including a variant added or deleted in the admin and a page edited in one language only. Products created, deleted or otherwise changed through Sylius's admin API or an import are not sent until the next full sync: if an ERP, a PIM or a script feeds your catalog, run `bin/console emporiqa:sync:all` after each import or every night. Delivery is synchronous: events queue per request and flush on `kernel.terminate`, so no `messenger:consume` worker, supervisord setup, or background cron is required. If Emporiqa does not accept a batch (it is down, or the secret is wrong after a change), the changed products and pages are noted in `cache.app` and sent again later, built again from your shop at that moment, so a retry never sends an older version than one Emporiqa already has. A retry rides on a later change that Emporiqa accepted: that change goes first, then at most 25 waiting items, oldest first, each tried at most once every 10 minutes. Up to 500 items wait, for at most 7 days and 20 tries each (spaced by those 10 minutes, so hours of outage); `bin/console emporiqa:test-connection` says how many are waiting, and a completed `emporiqa:sync:all` makes them unnecessary. With `symfony/lock` installed, the list is updated under a lock. A retried deletion of an item that is gone dispatches `PreSyncEvent` with operation `delete` and an `Emporiqa\SyliusPlugin\Model\DeletedItem` as the entity, so a listener that cancels deletions is honoured. Re-run `bin/console emporiqa:sync:all` after changes that do not re-save products (a new channel, locale or currency, a moved taxon, a changed tax rate or promotion, a renamed brand attribute, products created, changed or deleted through the admin API or an import, or an extended outage on the Emporiqa side), and once a week as a safety net. The commands and their flags are documented in [Console Commands](https://emporiqa.com/docs/sylius/#console-commands).
+Product and variant changes made in the Sylius admin, price and stock changes, and page changes reach Emporiqa automatically, including a variant added or deleted in the admin and a page edited in one language only. Products created, deleted or otherwise changed through Sylius's admin API or an import are not sent until the next full sync: if an ERP, a PIM or a script feeds your catalog, run `bin/console emporiqa:sync:all` after each import or every night. Delivery is synchronous: events queue per request and flush on `kernel.terminate`, so no `messenger:consume` worker, supervisord setup, or background cron is required. If Emporiqa does not accept a batch (it is down, or the secret is wrong after a change), the changed products and pages are noted in `cache.app` and sent again later, built again from your shop at that moment, so a retry never sends an older version than one Emporiqa already has. A retry rides on a later change that Emporiqa accepted, in a request where no shopper is signed in (an admin's save, a guest's order): that change goes first, then at most 25 waiting items, oldest first, each tried at most once every 10 minutes. Up to 500 items wait, for at most 7 days and 20 tries each (spaced by those 10 minutes, so hours of outage); `bin/console emporiqa:test-connection` says how many are waiting, and a completed `emporiqa:sync:all` makes them unnecessary. With `symfony/lock` installed, the list is updated under a lock. A retried deletion of an item that is gone dispatches `PreSyncEvent` with operation `delete` and an `Emporiqa\SyliusPlugin\Model\DeletedItem` as the entity, so a listener that cancels deletions is honoured. Re-run `bin/console emporiqa:sync:all` after changes that do not re-save products (a new channel, locale or currency, a moved taxon, a changed tax rate or promotion, a renamed brand attribute, products created, changed or deleted through the admin API or an import, or an extended outage on the Emporiqa side), and once a week as a safety net. The commands and their flags are documented in [Console Commands](https://emporiqa.com/docs/sylius/#console-commands).
 
 `PostFormatEvent` fires whenever a product or page is formatted: on save, on retry, in the full sync and in `emporiqa:test-connection`. Check `getEntity()` to tell a product from a page. Stock-only changes send just availability and stock and do not go through it.
 
